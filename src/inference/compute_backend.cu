@@ -64,11 +64,13 @@ public:
         FS_CUDA(cudaStreamSynchronize(stream_));
     }
     void calibrate(UnitCost& cost) override {
-        for (int i = 0; i < 8; ++i) {
+        double fastest = 1e18;
+        for (int i = 0; i < 32; ++i) {
             const Nanos begin = clock_ns();
             run(1);
-            cost.add(0, 1, static_cast<double>(clock_ns() - begin));
+            fastest = std::min(fastest, static_cast<double>(clock_ns() - begin));
         }
+        cost.add(0, 1, fastest);
     }
     std::string describe() const override {
         // Exact check of sampled elements against the CPU recurrence.

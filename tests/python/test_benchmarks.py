@@ -1,0 +1,72 @@
+import math
+import pathlib
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "benchmarks"))
+import analyze
+import run
+
+
+def row(block, condition, rate, p99, scenario="tight60"):
+    return {"block": block, "scenario": scenario, "condition": condition, "tokens_per_second": rate, "response_p99_ms": p99}
+
+
+class Hull(unittest.TestCase):
+    def test_dominated_points_do_not_count(self):
+        hull = analyze.lower_hull([(0, 10), (10, 14), (20, 12), (30, 20), (0, 11)])
+        self.assertEqual(hull, [(0, 10), (20, 12), (30, 20)])
+        self.assertAlmostEqual(analyze.hull_at(hull, 10), 11)
+
+    def test_no_extrapolation(self):
+        self.assertIsNone(analyze.hull_at([(0, 1), (5, 2)], 6))
+
+
+class Comparison(unittest.TestCase):
+    def test_advantage_is_paired_within_blocks(self):
+        rows = []
+        for block, drift in enumerate((0, 5)):  # drift shared by a whole block must cancel
+            rows += [row(block, "graphics_only", None, 10 + drift), row(block, "bucket_0.5", 20, 12 + drift),
+                     row(block, "deadline", 10, 10.5 + drift)]
+        values, beyond = analyze.advantages(rows, "tight60", "deadline")
+        self.assertEqual(beyond, 0)
+        np.testing.assert_allclose(values, [.5, .5])
+
+    def test_adaptive_points_never_form_the_frontier(self):
+        self.assertTrue(analyze.is_static("fixed_2ms") and analyze.is_static("unrestricted"))
+        self.assertFalse(any(analyze.is_static(p) for p in analyze.ADAPTIVE))
+
+    def test_interval(self):
+        mean, half = analyze.interval([1, 2, 3, 4, 5])
+        self.assertEqual(mean, 3)
+        self.assertAlmostEqual(half, 2.776 * math.sqrt(2.5 / 5), places=3)
+        self.assertTrue(math.isnan(analyze.interval([1])[1]))
+
+    def test_verdict_needs_size_and_certainty(self):
+        self.assertEqual(analyze.verdict(.5, .1, .3), "better")
+        self.assertEqual(analyze.verdict(.2, .1, .3), "better, too small to matter")
+        self.assertEqual(analyze.verdict(.5, .6, .3), "no clear difference")
+        self.assertEqual(analyze.verdict(-.5, .1, .3), "worse")
+
+
+class Metrics(unittest.TestCase):
+    def test_known_frames(self):
+        start = np.arange(200) * 16.0
+        frames = np.column_stack([start, start + 4.0])
+        frames[100, 1] += 14  # one frame of 18 ms
+        m = run.frame_metrics(frames, 0, 1e9, 60)
+        self.assertEqual(m["frames"], 200)
+        self.assertAlmostEqual(m["response_p50_ms"], 4)
+        self.assertAlmostEqual(m["missed_pct"], .5)
+        self.assertAlmostEqual(m["longest_interval_ms"], 30)
+        self.assertAlmostEqual(m["mean_fps"], 62.5)
+
+    def test_short_window_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            run.frame_metrics(np.zeros((10, 2)), 0, 1, 60)
+
+
+if __name__ == "__main__":
+    unittest.main()

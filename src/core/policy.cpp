@@ -18,8 +18,14 @@ int fit(double budget, const Observation& seen, int limit) {
     return static_cast<int>(std::clamp(count, 0.0, static_cast<double>(std::min(limit, seen.units_available))));
 }
 
-// GPU time credit. Spending is charged with measured durations, so an
-// underestimated unit is repaid by a longer pause.
+// What a finished submission is charged. The wall time also contains any wait for
+// the foreground, which used no GPU time of ours, so the cost estimate caps it.
+double charge(Nanos begin, Nanos end, int units, double unit_ns) {
+    const double wall = static_cast<double>(end - begin);
+    return unit_ns > 0 ? std::min(wall, units * unit_ns) : wall;
+}
+
+// GPU time credit.
 class Bucket {
 public:
     Bucket(double rate, double depth) : rate_(rate), depth_(depth) {}
@@ -76,12 +82,13 @@ public:
     Decision decide(const Observation& seen) override {
         if (seen.units_available <= 0) return {0, poll, "queue empty"};
         adapt(seen);
+        unit_ns_ = seen.unit_ns;
         bucket_.hold(seen.unit_ns);
         const int units = fit(bucket_.credit(seen.now), seen, config_.max_units);
         if (units) return {units, 0, "budget"};
         return {0, bucket_.until(std::max(seen.unit_ns, 1.0)), "budget spent"};
     }
-    void completed(Nanos begin, Nanos end, int) override { bucket_.spend(static_cast<double>(end - begin)); }
+    void completed(Nanos begin, Nanos end, int units) override { bucket_.spend(charge(begin, end, units, unit_ns_)); }
     double share() const override { return bucket_.rate(); }
 
 protected:
@@ -105,19 +112,21 @@ protected:
 
 private:
     Bucket bucket_;
+    double unit_ns_ = 0;
     Nanos window_ = 0;
     std::uint64_t frames_ = 0;
 };
 
 // Additive increase, multiplicative decrease on the tail of the frame interval.
-// The band between 2% and 8% over target holds the share still.
+// Frame limiters and our own sampling move single intervals by up to a
+// millisecond, so the share holds still inside a band above the target period.
 class Reactive final : public Budgeted {
     using Budgeted::Budgeted;
     void adapt(const Observation& seen) override {
         if (!window_elapsed(seen)) return;
-        const double excess = seen.foreground.interval_p95_ns * config_.target_fps / 1e9;
-        if (excess > 1.08) set_share(share() * .6);
-        else if (excess < 1.02) set_share(share() + .02);
+        const double excess_ms = seen.foreground.interval_p95_ns / 1e6 - 1e3 / config_.target_fps;
+        if (excess_ms > 1.5) set_share(share() * .6);
+        else if (excess_ms < 1.0) set_share(share() + .02);
     }
 };
 
@@ -211,6 +220,7 @@ public:
                                : std::max(config_.margin_ms * 1e6, margin_ - .005e6);
             judged_ = f.frame_start;
         }
+        unit_ns_ = seen.unit_ns;
         reserve_.hold(seen.unit_ns);
         const double credit = reserve_.credit(seen.now);
         Decision d = Gap::decide(seen);
@@ -218,15 +228,16 @@ public:
         return d;
     }
     // Gap work also counts towards the minimum share.
-    void completed(Nanos begin, Nanos end, int) override {
+    void completed(Nanos begin, Nanos end, int units) override {
         begin_ = begin;
         end_ = end;
-        reserve_.spend(std::min(static_cast<double>(end - begin), std::max(0.0, reserve_.credit(end))));
+        reserve_.spend(std::min(charge(begin, end, units, unit_ns_), std::max(0.0, reserve_.credit(end))));
     }
     double share() const override { return config_.min_share; }
 
 private:
     Bucket reserve_;
+    double unit_ns_ = 0;
     Nanos begin_ = 0, end_ = 0, judged_ = 0;
 };
 

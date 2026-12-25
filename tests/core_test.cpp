@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 
 #include "check.hpp"
+#include "frameshift/config.hpp"
 #include "frameshift/predictor.hpp"
 #include "frameshift/simulator.hpp"
 #include "frameshift/unit_cost.hpp"
@@ -116,12 +119,11 @@ TEST("policies are deterministic in simulation") {
 TEST("token bucket honours its share") {
     auto c = named("bucket");
     c.duty = .25;
-    const double alone = simulate(c, steady(.01)).inference_share;
-    CHECK(alone > .23 && alone <= .255);
-    // The share is wall time with a unit outstanding. Waiting behind a frame is
-    // charged too, so under load it is a ceiling on useful GPU time, not a promise.
-    const double loaded = simulate(c, steady(8)).inference_share;
-    CHECK(loaded > 0 && loaded <= alone);
+    // Waiting behind a frame must not be charged, or a loaded GPU would shrink the share.
+    for (const double render : {.01, 2., 8.}) {
+        const double share = simulate(c, steady(render)).inference_share;
+        CHECK(share > .2 && share <= .26);
+    }
 }
 
 TEST("unit cost keeps kinds apart when they run together") {
@@ -151,6 +153,7 @@ TEST("gap policies leave a capped foreground almost untouched") {
 
 TEST("hybrid progresses without gaps, deadline does not") {
     auto load = steady(12);
+    load.assumed_unit_ms = .4;  // backends calibrate before they are scheduled
     load.fps_limit = 0;
     const auto hybrid = simulate(named("hybrid"), load);
     CHECK(hybrid.inference_share > .012);
@@ -205,6 +208,12 @@ TEST("a paused foreground frees the GPU") {
     CHECK(simulate(named("hybrid"), load).inference_share > simulate(named("hybrid"), steady(8)).inference_share + .15);
 }
 
+TEST("hybrid recovers from a cost estimate taken under contention") {
+    auto load = steady(12);
+    load.assumed_unit_ms = 13;  // calibrated while queued behind frames
+    CHECK(simulate(named("hybrid"), load).inference_share > .8 * simulate(named("hybrid"), steady(12)).inference_share);
+}
+
 TEST("units larger than any gap still run at the minimum share") {
     auto load = steady(8);
     load.unit_ms = 20;
@@ -238,6 +247,41 @@ TEST("empty queues never consume a scheduling slot") {
         o.units_available = 1;
         if (name == "fixed") CHECK(p->decide(o).units == 1);
     }
+}
+
+TEST("settings reject malformed input") {
+    Settings s;
+    s.set("target-fps", "120");
+    CHECK(s.policy.target_fps == 120);
+    for (const char* bad : {"", "abc", "12x", "nan", "inf", "1e999"}) CHECK_THROWS(s.set("target-fps", bad));
+    CHECK_THROWS(s.set("max-units", "1.5"));
+    CHECK_THROWS(s.set("pid", "-4"));
+    CHECK_THROWS(s.set("json", "yes"));
+    CHECK_THROWS(s.set("no-such-setting", "1"));
+    s.set("policy", "nonsense");
+    CHECK_THROWS(s.validate());
+    s = {};
+    s.set("loop", "true");
+    CHECK_THROWS(s.validate());  // would never end
+}
+
+TEST("settings files report the offending line") {
+    const char* path = "frameshift-settings-test.conf";
+    std::ofstream(path) << "# comment\n\n policy = deadline \nprompt = a = b\n";
+    Settings s;
+    s.load(path);
+    CHECK(s.policy.name == "deadline");
+    CHECK(s.prompt == "a = b");
+    std::ofstream(path) << "policy = pid\nduty = lots\n";
+    std::string message;
+    try { s.load(path); } catch (const std::invalid_argument& e) { message = e.what(); }
+    std::remove(path);
+    CHECK(message.find(":2:") != std::string::npos);
+    CHECK_THROWS(s.load("no-such-file.conf"));
+}
+
+TEST("json strings are escaped") {
+    CHECK(json_string("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
 }
 
 int main() { return run_tests(); }

@@ -15,6 +15,7 @@ struct SimulationConfig {
     double seconds = 5;
     double unit_ms = .4;
     double unit_jitter = .1;        // uniform, relative
+    double assumed_unit_ms = 0;     // initial cost estimate, 0: none
     double poll_delay_ms = .05;
     unsigned seed = 1;
     bool telemetry = true;

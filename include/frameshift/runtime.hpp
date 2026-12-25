@@ -21,8 +21,8 @@ struct RunMetrics {
     long units = 0, tokens = 0, frames = 0;
     double gpu_share = 0;        // time with a unit outstanding / wall time
     double cpu_share = 0;        // of one logical processor, whole process
-    double first_token_ms = 0;   // 0 until a token exists
-    std::vector<double> token_gaps_ms;    // bounded, newest kept
+    double first_token_ms = 0;   // of the latest reply, 0 until a token exists
+    std::vector<double> token_gaps_ms;    // within replies; bounded, newest kept
     std::vector<double> frame_intervals_ms, frame_spans_ms;  // observed from outside, bounded
 };
 
@@ -32,6 +32,9 @@ struct Controls {
 };
 
 struct RunHooks {
+    // Called when the backend has no work left. Return true after giving it more, or
+    // after waiting a moment for some to arrive; return false to end the run.
+    std::function<bool()> refill;
     std::function<void(const GeneratedToken&)> token;
     // Called a few times per second from the scheduling thread. May return a new
     // policy, which replaces the current one between two units.
