@@ -1,0 +1,1 @@
+Phase zero. Empty public origin, no prior history. First experiment pairs an independent Windows renderer with a CUDA worker. Measure completed frame intervals and compute throughput using the same QPC clock. External presentation telemetry remains a separate validation step.

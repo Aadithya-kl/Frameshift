@@ -1,0 +1,13 @@
+.frameshift/
+build*/
+out/
+.venv/
+__pycache__/
+*.bin
+*.gguf
+*.safetensors
+*.tinf
+*.csv
+!benchmarks/results/**/*.csv
+*.etl
+.vs/

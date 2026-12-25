@@ -1,0 +1,22 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base", "hidden": true, "generator": "Ninja",
+      "binaryDir": "$env{USERPROFILE}/fs-build/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    { "name": "gpu", "displayName": "Windows with CUDA", "inherits": "base",
+      "cacheVariables": { "FRAMESHIFT_CUDA": "ON", "CMAKE_CUDA_ARCHITECTURES": "86" } },
+    { "name": "cpu", "displayName": "Core library and tests only", "inherits": "base",
+      "cacheVariables": { "FRAMESHIFT_CUDA": "OFF" } }
+  ],
+  "buildPresets": [
+    { "name": "gpu", "configurePreset": "gpu" },
+    { "name": "cpu", "configurePreset": "cpu" }
+  ],
+  "testPresets": [
+    { "name": "cpu", "configurePreset": "cpu", "output": { "outputOnFailure": true } },
+    { "name": "gpu", "configurePreset": "gpu", "output": { "outputOnFailure": true } }
+  ]
+}

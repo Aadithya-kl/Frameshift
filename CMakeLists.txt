@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.24)
+project(FrameShift VERSION 0.1.0 LANGUAGES CXX)
+
+option(FRAMESHIFT_CUDA "Build CUDA inference and compute backends" ON)
+option(FRAMESHIFT_TESTS "Build tests" ON)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+add_library(fs_options INTERFACE)
+if(MSVC)
+  target_compile_options(fs_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive- /utf-8 /EHsc>)
+  target_compile_definitions(fs_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(fs_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
+endif()
+
+add_subdirectory(src)
+if(WIN32)
+  add_subdirectory(apps/scene)
+  add_subdirectory(apps/cli)
+endif()
+if(FRAMESHIFT_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

@@ -1,0 +1,32 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows, no GPU
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        shell: powershell
+        run: ./scripts/build.ps1 -Preset cpu -Test
+      - name: Commands that need no GPU
+        shell: bash
+        run: |
+          bin="$USERPROFILE/fs-build/cpu/bin/frameshift.exe"
+          "$bin" version
+          "$bin" config validate --policy hybrid --target-fps 60
+          "$bin" simulate --policy hybrid
+          if "$bin" config validate --policy nonsense; then exit 1; fi
+  linux:
+    name: Core library on Linux with sanitizers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DFRAMESHIFT_CUDA=OFF -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-Werror -fsanitize=address,undefined"
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure

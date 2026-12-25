@@ -1,0 +1,6 @@
+add_executable(frameshift main.cpp)
+target_link_libraries(frameshift PRIVATE fs_platform fs_options)
+if(FRAMESHIFT_CUDA)
+  target_compile_definitions(frameshift PRIVATE FRAMESHIFT_CUDA)
+  target_link_libraries(frameshift PRIVATE fs_inference)
+endif()

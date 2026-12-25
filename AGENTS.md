@@ -1,0 +1,1 @@
+Resume from PROJECT_STATE.md and TASKS.md. Check status, history and local handoff first. Keep measurements distinct from simulations. Never stage model artifacts, private traces, local paths or credentials. Use out-of-tree builds. Only the integration lead commits and pushes after review and tests.
