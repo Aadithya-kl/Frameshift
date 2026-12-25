@@ -30,3 +30,28 @@ Zero-submission trials have no end gap. No rows are dropped based on this diagno
 The archive cannot establish model identity, driver state, thermal history,
 token timings, process CPU usage or power readings. It contains no display or
 scan-out timestamps. The audit checks arithmetic and trace consistency only.
+
+## Restarting a checkpointed experiment
+
+Use an empty, dedicated output folder outside the repository or under
+`.frameshift/`. Use local storage supporting hard links and atomic replacement,
+such as NTFS. Keep the hidden control files with the data. A second runner for
+the same output folder cannot acquire its writer lock. Separate output folders
+do not isolate GPU workloads. Run only one experiment per device.
+
+Repeat the original command with the same program builds, model, revision,
+settings, scenario order and condition order. The runner validates the stored
+metadata, archive checksums, embedded rows and randomized positions before
+warming up. A complete run returns without launching a scene. An unfinished run
+warms up again and skips accepted trials. Legacy measurements such as those from
+`1201710` remain readable by the audit tool. Resume those with their original
+runner because they predate embedded checkpoints.
+
+Each accepted archive includes a copy of its summary row, plus sensor output
+as a byte array in `sensors_csv`. The runner publishes the archive before it
+replaces the summary. If interrupted between these operations, it rebuilds the
+missing row on restart. Mismatched or damaged rows stop the run for inspection.
+The mechanism covers process interruption. It cannot guarantee survival of
+storage failure. Failed trial captures remain under `failed-*` in the raw
+directory and may include sensitive local paths in diagnostic logs. Keep them
+private. A retried trial keeps its planned position even though it ran later.

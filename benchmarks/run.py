@@ -11,13 +11,18 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import pathlib
-import random
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import zipfile
 
 import numpy as np
+from audit import order
+from trial_store import TrialStore, writer_lock
 
 SCENARIOS = {  # scene arguments; steps set the peak GPU cost of a frame
     "medium60": ["--steps", "600", "--target-fps", "60"],
@@ -145,8 +150,6 @@ def read_units(path, expected_units):
 
 def trial(options, raw, scenario, condition, seconds):
     paths = {name: raw / name for name in ("frames.csv", "units.csv", "sensors.csv", "inference.log")}
-    for path in paths.values():
-        path.unlink(missing_ok=True)  # a failed program must not leave the last trial's data behind
     if not on_mains_power():
         raise SystemExit("the computer is on battery, which changes GPU clocks: stopping")
     scene_args = SCENARIOS[scenario]
@@ -160,7 +163,7 @@ def trial(options, raw, scenario, condition, seconds):
                                  stdout=subprocess.DEVNULL)
         processes.append(scene)
         if arguments is not None:
-            command = [options.bin / "frameshift.exe", "run", "--model", options.model, "--process", "fs_scene.exe",
+            command = [options.bin / "frameshift.exe", "run", "--model", options.model, "--pid", str(scene.pid),
                        "--target-fps", str(TARGETS[scenario]), "--loop", "true", "--seconds", str(WARMUP + seconds),
                        "--json", "true", "--trace", paths["units.csv"], *arguments]
             with open(paths["inference.log"], "w", encoding="utf-8") as log:
@@ -191,7 +194,6 @@ def trial(options, raw, scenario, condition, seconds):
     end = begin + seconds * 1e3
     if end > frames[-1, 1]:
         raise RuntimeError("the scene ended before the measurement window did")
-    np.savez_compressed(raw / f"{options.block}_{scenario}_{condition}.npz", frames=frames, units=units, window=[begin, end])
 
     row = {"scenario": scenario, "condition": condition}
     frame_limit = float(scene_args[scene_args.index("--target-fps") + 1])
@@ -202,7 +204,7 @@ def trial(options, raw, scenario, condition, seconds):
         row[key] = result.get(key)
     measured = sensors.means(begin, end)
     row |= {name: measured.get(name) for name in SENSORS}
-    return row
+    return row, frames, units, [begin, end]
 
 
 def digest(path):
@@ -225,7 +227,7 @@ def describe(options):
                                                              ("frameshift.exe", options.bin / "frameshift.exe"),
                                                              ("model", options.model))},
             "model": pathlib.Path(options.model).name, "seconds": options.seconds, "warmup": WARMUP,
-            "blocks": options.blocks, "seed": options.seed, "targets": {s: TARGETS[s] for s in options.scenarios},
+            "soak": options.soak, "blocks": options.blocks, "seed": options.seed, "targets": {s: TARGETS[s] for s in options.scenarios},
             "scenarios": {s: SCENARIOS[s] for s in options.scenarios},
             "conditions": {c: CONDITIONS[c] for c in options.conditions}}
 
@@ -244,53 +246,70 @@ def main():
     parser.add_argument("--conditions", nargs="*", default=list(CONDITIONS), choices=CONDITIONS)
     parser.add_argument("--seed", type=int, default=20261225)
     options = parser.parse_args()
-    options.out.mkdir(parents=True, exist_ok=True)
+    if options.blocks < 1 or not math.isfinite(options.seconds) or options.seconds <= 0 or not math.isfinite(options.soak) or options.soak < 0:
+        parser.error("need positive blocks and measurement duration, and nonnegative soak time")
+    for names in (options.scenarios, options.conditions):
+        if not names or len(set(names)) != len(names):
+            parser.error("scenario and condition lists must be nonempty and unique")
     raw = options.raw or options.out / "raw"
+    source = pathlib.Path(__file__).resolve().parents[1]
+    for folder in (options.out.resolve(), raw.resolve()):
+        if folder.is_relative_to(source) and not options.allow_dirty:
+            relative = (folder / ".frameshift-writer").relative_to(source)
+            if subprocess.run(["git", "check-ignore", "-q", "--", str(relative)], cwd=source, timeout=10, check=False).returncode:
+                parser.error("choose an ignored or external results directory, for example .frameshift/results")
+    options.out.mkdir(parents=True, exist_ok=True)
     raw.mkdir(parents=True, exist_ok=True)
 
-    path = options.out / "trials.csv"
-    done = set()
-    if path.exists():  # resume an interrupted run
-        with open(path, newline="", encoding="utf-8") as file:
-            done = {(r["block"], r["scenario"], r["condition"]) for r in csv.DictReader(file)}
+    try:
+        with writer_lock(options.out):
+            return execute(options, raw, parser)
+    except (OSError, ValueError, KeyError, TypeError, csv.Error, zipfile.BadZipFile) as error:
+        parser.error(f"benchmark checkpoint or setup failed: {error}")
+
+
+def execute(options, raw, parser):
     meta = describe(options)
     if meta["uncommitted_changes"] and not options.allow_dirty:
         parser.error("the source tree has uncommitted changes, so results could not be traced to a revision")
-    record = options.out / "metadata.json"
-    if done and json.loads(record.read_text(encoding="utf-8")) != meta:
-        parser.error(f"{path} was recorded with different programs or settings; use a new --out")
-    record.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    plan = dict(order(meta))
+    store = TrialStore(options.out, raw, meta, plan)
+    if len(store.rows) == len(plan):
+        print("all planned trials already recorded")
+        return 0
 
+    if options.soak and not on_mains_power():
+        raise SystemExit("benchmark warmup needs mains power")
     if options.soak:  # bring the laptop to its working temperature; nothing is recorded
         print(f"warming up for {options.soak:g} s", flush=True)
         subprocess.run([options.bin / "fs_scene.exe", "--seconds", str(options.soak), *SCENARIOS["uncapped"]],
                        stdout=subprocess.DEVNULL, check=True, timeout=options.soak + 60)
 
-    shuffler = random.Random(options.seed)
-    pairs = [(s, c) for s in options.scenarios for c in options.conditions]
     failures = 0
-    for block in range(options.blocks):
-        order = pairs[:]
-        shuffler.shuffle(order)
-        for position, (scenario, condition) in enumerate(order):
-            if (str(block), scenario, condition) in done:
-                continue
-            options.block = block
-            try:
-                row = {"block": block, "position": position} | trial(options, raw, scenario, condition, options.seconds)
-            except (RuntimeError, subprocess.TimeoutExpired, ValueError, KeyError, OSError) as error:
-                failures += 1
-                print(f"FAILED block {block} {scenario} {condition}: {error}", file=sys.stderr, flush=True)
-                continue
-            new = not path.exists()
-            with open(path, "a", newline="", encoding="utf-8") as file:
-                writer = csv.DictWriter(file, fieldnames=list(row))
-                if new:
-                    writer.writeheader()
-                writer.writerow({k: f"{v:.4f}" if isinstance(v, float) else v for k, v in row.items()})
-            print(f"{block} {scenario:10} {condition:27} p99 {row['response_p99_ms']:6.2f} ms  fps {row['mean_fps']:5.1f}  "
-                  f"missed {row['missed_pct'] if row['missed_pct'] is None else round(row['missed_pct'], 2)}  "
-                  f"steps/s {row['steps_per_second']:6.1f}  {row['core_mhz'] or 0:.0f} MHz  {row['temperature_c'] or 0:.0f} C", flush=True)
+    for key in plan:
+        if key in store.rows:
+            continue
+        block, scenario, condition = key
+        try:
+            with tempfile.TemporaryDirectory(dir=raw, prefix=".capture-") as scratch:
+                capture = pathlib.Path(scratch)
+                try:
+                    row, frames, units, window = trial(options, capture, scenario, condition, options.seconds)
+                    sensors = (capture / "sensors.csv").read_bytes()
+                except Exception:
+                    # Keep partial captures for diagnosis, outside the set of accepted traces.
+                    failure = pathlib.Path(tempfile.mkdtemp(dir=raw, prefix=f"failed-{block}-{scenario}-{condition}-"))
+                    for artifact in capture.iterdir():
+                        shutil.copyfile(artifact, failure / artifact.name)
+                    raise
+        except (RuntimeError, subprocess.TimeoutExpired, ValueError, KeyError, OSError) as error:
+            failures += 1
+            print(f"FAILED block {block} {scenario} {condition}: {error}", file=sys.stderr, flush=True)
+            continue
+        store.commit(key, row, frames, units, window, sensors)
+        print(f"{block} {scenario:10} {condition:27} p99 {row['response_p99_ms']:6.2f} ms  fps {row['mean_fps']:5.1f}  "
+              f"missed {row['missed_pct'] if row['missed_pct'] is None else round(row['missed_pct'], 2)}  "
+              f"steps/s {row['steps_per_second']:6.1f}  {row['core_mhz'] or 0:.0f} MHz  {row['temperature_c'] or 0:.0f} C", flush=True)
     return 1 if failures else 0
 
 
