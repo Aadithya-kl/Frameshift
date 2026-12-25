@@ -47,6 +47,7 @@ class Unrestricted final : public Policy {
 public:
     explicit Unrestricted(const PolicyConfig& c) : limit_(c.max_units) {}
     Decision decide(const Observation& seen) override {
+        if (seen.units_available <= 0) return {0, poll, "queue empty"};
         return {std::min(limit_, seen.units_available), 0, "unrestricted"};
     }
 
@@ -58,8 +59,10 @@ class Fixed final : public Policy {
 public:
     explicit Fixed(const PolicyConfig& c) : interval_(static_cast<Nanos>(c.interval_ms * 1e6)) {}
     Decision decide(const Observation& seen) override {
+        if (seen.units_available <= 0) return {0, poll, "queue empty"};
         if (seen.now < next_) return {0, next_ - seen.now, "interval"};
-        next_ = std::max(next_ + interval_, seen.now);
+        // Missed slots expire. Catching up would submit back-to-back work after a stall.
+        next_ = seen.now + interval_;
         return {1, 0, "interval"};
     }
 
@@ -71,6 +74,7 @@ class Budgeted : public Policy {
 public:
     explicit Budgeted(const PolicyConfig& c) : config_(c), bucket_(c.duty, c.burst_ms * 1e6) {}
     Decision decide(const Observation& seen) override {
+        if (seen.units_available <= 0) return {0, poll, "queue empty"};
         adapt(seen);
         bucket_.hold(seen.unit_ns);
         const int units = fit(bucket_.credit(seen.now), seen, config_.max_units);
@@ -168,6 +172,7 @@ public:
     explicit Gap(const PolicyConfig& c) : config_(c), margin_(c.margin_ms * 1e6) {}
 
     Decision decide(const Observation& seen) override {
+        if (seen.units_available <= 0) return {0, poll, "queue empty"};
         const ForegroundState& f = seen.foreground;
         if (!f.valid) return {0, 5'000'000, "no telemetry"};
         if (f.active) return {0, poll, "frame in flight"};
@@ -196,6 +201,7 @@ public:
     explicit Hybrid(const PolicyConfig& c) : Gap(c), reserve_(c.min_share, c.burst_ms * 1e6) {}
 
     Decision decide(const Observation& seen) override {
+        if (seen.units_available <= 0) return {0, poll, "queue empty"};
         const ForegroundState& f = seen.foreground;
         if (begin_ && f.valid && f.frame_start != judged_ && f.frame_start) {
             // A frame that began while a unit was running had to wait for it.

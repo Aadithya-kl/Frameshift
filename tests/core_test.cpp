@@ -211,4 +211,33 @@ TEST("units larger than any gap still run at the minimum share") {
     CHECK(simulate(named("hybrid"), load).units > 0);
 }
 
+TEST("fixed intervals start at actual submission, including after stalls") {
+    auto config = named("fixed");
+    config.interval_ms = 6;
+    auto p = make_policy(config);
+    Observation o{123456 * ms, {}, 0, 1};
+    for (const Nanos delay : {5 * ms, 6 * ms, 100 * ms, 5 * ms}) {
+        CHECK(p->decide(o).units == 1);
+        o.now += ms;
+        const auto early = p->decide(o);
+        CHECK(early.units == 0 && early.wait == 5 * ms);
+        o.now += delay;
+    }
+}
+
+TEST("empty queues never consume a scheduling slot") {
+    for (const auto& name : policy_names()) {
+        auto p = make_policy(named(name.c_str()));
+        Observation o{ms, {}, 0, 0};
+        o.foreground.valid = true;
+        for (int i = 0; i < 2; ++i) {
+            const auto empty = p->decide(o);
+            CHECK(empty.units == 0 && empty.wait > 0);
+            o.now += 2 * ms;
+        }
+        o.units_available = 1;
+        if (name == "fixed") CHECK(p->decide(o).units == 1);
+    }
+}
+
 int main() { return run_tests(); }
