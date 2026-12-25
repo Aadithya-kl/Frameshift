@@ -284,4 +284,68 @@ TEST("json strings are escaped") {
     CHECK(json_string("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
 }
 
+TEST("simulation rejects invalid clocks and non-progressing work") {
+    const auto check = [](auto change) {
+        auto c = steady(1);
+        change(c);
+        CHECK_THROWS(simulate(named("fixed"), c));
+    };
+    check([](auto& c) { c.seconds = NAN; });
+    check([](auto& c) { c.seconds = 1e200; });
+    check([](auto& c) { c.fps_limit = -1; });
+    check([](auto& c) { c.fps_limit = 1e-100; });
+    check([](auto& c) { c.poll_delay_ms = -1; });
+    check([](auto& c) { c.assumed_unit_ms = INFINITY; });
+    check([](auto& c) { c.pause_from = 3; c.pause_until = 1; });
+    check([](auto& c) { c.render_ms.push_back(NAN); });
+    check([](auto& c) { c.render_ms.push_back(0); });
+    check([](auto& c) { c.unit_jitter = -0.1; });
+    check([](auto& c) { c.unit_jitter = 1; });
+    check([](auto& c) { c.unit_ms = 1e-8; });
+}
+
+TEST("simulation clips a batch and counts completed units only") {
+    auto c = steady(1);
+    c.unit_ms = 2;
+    c.unit_jitter = 0;
+    c.seconds = .006;
+    const auto r = simulate(named("unrestricted"), c);
+    CHECK(r.units == 2);
+    CHECK(std::abs(r.inference_share - 5.0 / 6) < 1e-9);
+    CHECK(r.response_ms.size() == 1);
+    CHECK(r.longest_stall_ms == 3);
+
+    c.seconds = .005;
+    const auto exact = simulate(named("unrestricted"), c);
+    CHECK(exact.units == 2);
+    CHECK(std::abs(exact.inference_share - .8) < 1e-9);
+
+    c.seconds = .0005;
+    const auto short_run = simulate(named("unrestricted"), c);
+    CHECK(short_run.units == 0 && short_run.inference_share == 0);
+    CHECK(short_run.response_ms.empty());
+    CHECK(short_run.longest_stall_ms == .5);
+}
+
+TEST("foreground keeps running during a wait past the simulation horizon") {
+    auto config = named("fixed");
+    config.interval_ms = 1000;
+    auto c = steady(1);
+    c.seconds = .1;
+    const auto r = simulate(config, c);
+    CHECK(r.units == 1);
+    CHECK(r.response_ms.size() == 6);
+}
+
+TEST("a pause lasting the entire run admits no foreground frame") {
+    auto c = steady(1e-6);
+    c.seconds = c.pause_until = 25e-9;
+    c.unit_ms = 1e-6;
+    c.unit_jitter = 0;
+    const auto r = simulate(named("fixed"), c);
+    CHECK(r.response_ms.empty());
+    CHECK(r.shares.empty());
+    CHECK(r.units == 1);
+}
+
 int main() { return run_tests(); }

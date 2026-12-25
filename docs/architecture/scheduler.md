@@ -8,7 +8,7 @@ real system.
 | Policy | Rule |
 |---|---|
 | `unrestricted` | Always run. |
-| `fixed` | Start one unit every `interval-ms`. |
+| `fixed` | Wait at least `interval-ms` between start decisions. Missed slots expire. |
 | `bucket` | Spend at most the share `duty` of GPU time, with bursts up to `burst-ms`. |
 | `reactive` | Bucket whose share grows slowly and is cut by 40% when the p95 frame interval exceeds the target by 1.5 ms. |
 | `pid` | Bucket whose share holds the p95 GPU span at 85% of the frame period. |
@@ -44,3 +44,16 @@ stopped.
 Policies report the reason for every decision. If the foreground leaves no gaps,
 `deadline` runs nothing and `hybrid` runs its minimum share. Neither can create GPU time
 the application does not leave.
+
+## Simulator limits and accounting
+
+The simulator accepts runs from one nanosecond through one hour. It stops with an
+error above one million frame starts or ten million combined policy decisions and
+unit attempts. These limits bound history size and CPU work. Every frame and the
+shortest possible jittered unit must take at least one nanosecond.
+
+A unit contributes only the GPU time inside the requested window to
+`inference_share`. A unit or frame counts as completed if it finishes by the
+window end. The longest stall includes the time before the first unit completes
+and the time from the last completion to the end. A foreground frame can finish
+while a policy is waiting. These are synthetic measurements of a serial GPU model.

@@ -8,6 +8,8 @@ if(FRAMESHIFT_CUDA)
   set_tests_properties(inference PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
 endif()
 if(WIN32)
+  add_test(NAME cli COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:frameshift>
+           -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)
   add_executable(fs_platform_test platform_test.cpp)
   target_link_libraries(fs_platform_test PRIVATE fs_platform fs_options)
   add_test(NAME platform COMMAND fs_platform_test)
