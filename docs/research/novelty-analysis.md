@@ -43,7 +43,7 @@ Item 5 is the most defensible contribution, because it is useful whichever way t
 
 ## Factors that weaken the case
 
-- Cooperative systems see frame boundaries and pending render work. FrameShift sees frames after they are presented, so its control is later by design.
+- Cooperative systems see frame boundaries and pending render work. FrameShift sees only that GPU work has been queued, up to about half a millisecond late, and never what is about to come.
 - FrameShift cannot interrupt a running kernel or control the foreground application.
 - A tuned static throttle may be sufficient, especially with steady load.
 - Results from one 6 GB laptop will not generalise without further hardware.

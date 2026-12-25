@@ -42,7 +42,8 @@ submission outstanding.
   `sample_now()` under a mutex.
 - `Controls` holds the only other cross-thread state, as atomics.
 - **Viewers** are separate processes. They exchange whole structs through named shared
-  memory under a named mutex and can crash without affecting the scheduler.
+  memory under a named mutex. If one crashes or stalls while holding it, the scheduler
+  skips an update and carries on.
 
 Histories are bounded. GPU memory is allocated once, at load.
 

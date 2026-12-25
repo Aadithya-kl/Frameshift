@@ -19,6 +19,7 @@ else()
 endif()
 
 add_subdirectory(src)
+add_subdirectory(apps/forecast)
 if(WIN32)
   add_subdirectory(apps/scene)
   add_subdirectory(apps/cli)

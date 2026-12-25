@@ -37,7 +37,8 @@ struct Command {
     char prompt[2048] = "";
 };
 
-// Named shared memory, visible to the current user's session only.
+// Named shared memory, visible to the current user's session only. Calls throw if
+// another process holds the lock too long; a publisher gives up after 5 ms.
 class Channel {
 public:
     enum class Role { publisher, viewer };

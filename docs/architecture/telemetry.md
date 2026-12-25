@@ -20,9 +20,12 @@ samples still counts as a frame.
 - The interface is documented for driver developers and marked as reserved. A Windows
   update could change it. If reads fail, telemetry becomes invalid and policies fall back.
 - A span is GPU work, not display. It cannot show when a frame reached the screen.
-- An application whose queue never drains shows no frame boundaries. Policies treat that
-  as saturation and give inference only its minimum share.
-- Applications that render from several processes are observed through one of them.
+- An application whose queue never drains shows no frame boundaries. Budget
+  policies and `hybrid` then give inference only its minimum share; `deadline` gives it
+  nothing. If the queue drains only for moments, `deadline` and `hybrid` may take such a
+  moment for idleness and run one unit.
+- Applications that render from several processes are observed through one of them: the
+  first process of the given name that has work on the GPU.
 - Protected processes may deny access. That counts as lost telemetry, not as idleness.
 
 ## Missing values

@@ -23,6 +23,7 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
     auto* language = dynamic_cast<LanguageBackend*>(&backend_);
     const Nanos started = clock_ns();
     const double cpu_before = process_cpu_seconds();
+    bool worked = false;  // since the last tick
     Nanos busy = 0, last_tick = started, last_frame = 0;
     Nanos asked = started, last_token = 0;  // of the current reply; 0: no token yet
     Decision decision;
@@ -44,12 +45,14 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
     while (!controls.stop) {
         Nanos now = clock_ns();
         if (limits.seconds > 0 && static_cast<double>(now - started) >= limits.seconds * 1e9) break;
-        if (hooks.tick && now - last_tick >= tick_period) {
+        const int available = backend_.units_available();
+        // Also tick when a reply ends, so that viewers get its final numbers.
+        if (hooks.tick && (now - last_tick >= tick_period || (!available && worked))) {
             last_tick = now;
+            worked = false;
             refresh(now);
             if (auto next = hooks.tick(m, foreground, decision, policy->share())) policy = std::move(next);
         }
-        const int available = backend_.units_available();
         if (!available) {
             if (!hooks.refill || !hooks.refill()) break;
             if (backend_.units_available()) {
@@ -79,6 +82,7 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
         const ForegroundState after = monitor_.sample_now();
         const bool contended = foreground.active || after.active || after.frame_start >= begin;
         cost_.add(kind, units, static_cast<double>(end - begin), contended);
+        worked = true;
         busy += end - begin;
         m.units += units;
         if (limits.record_units && records_.size() < (1u << 22)) records_.push_back({begin, end, kind, units});

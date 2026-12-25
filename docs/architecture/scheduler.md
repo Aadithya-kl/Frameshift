@@ -39,6 +39,14 @@ they are shorter than the estimate, which proves it too high. An early version k
 Estimates grew thirtyfold under load, no unit seemed to fit any gap, and inference
 stopped.
 
+A run shorter than the estimate replaces it at once, so under constant contention the
+estimate moves towards the shortest run. Budgets charge no more than the estimate, so
+`duty` is a nominal share: the share of time actually used can be higher.
+
+Dropping samples has its own risk: if the GPU slows down while every unit is contended, the
+estimate stays too low. Waiting can only add time, so once even the shortest of 32
+contended runs in a row exceeds the estimate, that shortest run becomes the new estimate.
+
 ## Infeasible goals
 
 Policies report the reason for every decision. If the foreground leaves no gaps,

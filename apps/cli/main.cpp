@@ -31,7 +31,8 @@ commands
   devices           list graphics adapters
   monitor           watch the GPU frames of another process
   run               generate text under a scheduling policy
-  serve             keep a model loaded and answer prompts from the dashboard or demo
+  serve             keep a model loaded and answer prompts from the dashboard or demo;
+                    with --json true also from standard input, one per line
   compute           run a synthetic CUDA load under a scheduling policy
   simulate          run a policy against a simulated foreground (no GPU)
   config validate   check settings without running anything

@@ -78,6 +78,8 @@ For `uncapped` and `queued`, mean FPS is the primary metric.
 
 ## Known limits
 
+- The window starts at the first unit, so a policy that waits long for its first unit
+  is credited with a little too little. The analysis lists trials this could affect.
 - One laptop, one driver, one model, one synthetic renderer.
 - Response time ends at GPU completion. Composition and scan-out are not measured.
 - In every scenario but `queued`, the renderer waits for each frame before starting the
@@ -88,3 +90,13 @@ For `uncapped` and `queued`, mean FPS is the primary metric.
   against it is claimed for `medium60`. Fixing the clocks needs administrator rights.
 - Six blocks give wide intervals. Tail values within a trial come from 600 to 1200
   frames, so p99 rests on 6 to 12 of them.
+
+## Changes after the run started
+
+1. **Pooled frames (added while the first block was running, before any comparison was
+   computed; only progress lines of single trials had been seen).** Step 1 says any point on the static frontier can be reached by alternating
+   between two settings. That is true of mean FPS but not of p99: half the time at 10 ms
+   and half at 20 ms gives a p99 of 20 ms, not 15. The planned comparison is still
+   reported. It is joined by one that pools the actual frames of two static settings in
+   the proportion that gives equal throughput, both for the best pair in each block and
+   for the pair chosen on the other blocks. An independent review found the mistake.

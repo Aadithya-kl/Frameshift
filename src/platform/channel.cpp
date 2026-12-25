@@ -17,15 +17,16 @@ struct Channel::Memory {
 };
 
 namespace {
+constexpr DWORD publisher_wait_ms = 5;  // the publisher is the scheduling thread, which must not stall
 constexpr const wchar_t* memory_name = L"Local\\FrameShift.State.1";
 constexpr const wchar_t* mutex_name = L"Local\\FrameShift.Lock.1";
 constexpr const wchar_t* owner_name = L"Local\\FrameShift.Publisher.1";
 
 class Guard {
 public:
-    explicit Guard(HANDLE mutex) : mutex_(mutex) {
+    explicit Guard(HANDLE mutex, DWORD timeout_ms = 1000) : mutex_(mutex) {
         // An abandoned mutex still grants ownership; every write replaces a whole struct.
-        const DWORD result = WaitForSingleObject(mutex, 1000);
+        const DWORD result = WaitForSingleObject(mutex, timeout_ms);
         if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) throw std::runtime_error("the FrameShift channel is locked");
     }
     ~Guard() { ReleaseMutex(mutex_); }
@@ -81,7 +82,7 @@ bool Channel::attach() {
 }
 
 void Channel::publish(const Snapshot& snapshot) {
-    Guard guard(mutex_);
+    Guard guard(mutex_, publisher_wait_ms);
     memory_->snapshot = snapshot;
     memory_->snapshot.updated_s = static_cast<double>(clock_ns()) / 1e9;
 }
@@ -100,7 +101,7 @@ std::optional<Snapshot> Channel::read() {
 
 Command Channel::command() {
     if (!attach()) return {};
-    Guard guard(mutex_);
+    Guard guard(mutex_, owner_ ? publisher_wait_ms : 1000);
     Command copy = memory_->command;
     copy.policy[sizeof copy.policy - 1] = copy.prompt[sizeof copy.prompt - 1] = 0;  // written by another process
     return copy;

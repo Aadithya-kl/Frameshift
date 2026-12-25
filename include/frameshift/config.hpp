@@ -34,5 +34,6 @@ struct Settings {
 };
 
 std::string json_string(const std::string& text);  // quoted and escaped
+size_t complete_utf8(const std::string& text);     // bytes before an unfinished last character
 
 }  // namespace frameshift

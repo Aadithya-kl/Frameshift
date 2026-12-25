@@ -128,6 +128,18 @@ void Settings::validate() const {
     require(!loop || seconds > 0, "loop needs a time limit (seconds)");
 }
 
+size_t complete_utf8(const std::string& text) {
+    // Find the first byte of the last character and see whether all of it is there.
+    size_t start = text.size();
+    while (start > 0 && text.size() - start < 4) {
+        const auto byte = static_cast<unsigned char>(text[--start]);
+        if ((byte & 0xC0) == 0x80) continue;
+        const size_t length = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : byte >= 0xC0 ? 2 : 1;
+        return start + length > text.size() ? start : text.size();
+    }
+    return text.size();  // not UTF-8; there is nothing to wait for
+}
+
 std::string json_string(const std::string& text) {
     std::string out = "\"";
     for (const char c : text) {

@@ -40,4 +40,4 @@ jobs:
           python-version: "3.13"
       - run: pip install numpy ruff
       - run: python -m unittest discover -s tests/python
-      - run: ruff check --line-length 140 benchmarks tests/python
+      - run: ruff check --line-length 140 benchmarks tests/python python

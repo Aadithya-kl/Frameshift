@@ -261,6 +261,16 @@ TEST("json strings are escaped") {
     CHECK(json_string("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
 }
 
+TEST("unfinished characters are held back") {
+    CHECK(complete_utf8("") == 0);
+    CHECK(complete_utf8("abc") == 3);
+    CHECK(complete_utf8("a\xC3") == 1);
+    CHECK(complete_utf8("a\xC3\xA9") == 3);
+    CHECK(complete_utf8("\xF0\x9F\xA6") == 0);
+    CHECK(complete_utf8("\xF0\x9F\xA6\x8A") == 4);
+    CHECK(complete_utf8("\x80\x80\x80\x80\x80") == 5);  // invalid input must not stall
+}
+
 TEST("fixed intervals start at actual submission, including after stalls") {
     auto config = named("fixed");
     config.interval_ms = 6;

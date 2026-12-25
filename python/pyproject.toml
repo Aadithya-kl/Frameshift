@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "frameshift-runtime"
+version = "0.1.0"
+description = "Python control for the FrameShift inference runtime"
+license = "MIT"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["frameshift"]

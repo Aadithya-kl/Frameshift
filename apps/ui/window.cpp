@@ -125,6 +125,7 @@ void Window::end(int interval) {
     if (!image_.empty()) write_image();
     const HRESULT result = chain_->Present(static_cast<UINT>(interval), 0);
     if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) throw std::runtime_error("the graphics device was lost");
+    if (minimized() || result == DXGI_STATUS_OCCLUDED) Sleep(100);  // Present does not wait for an invisible window
 }
 
 void Window::save(const std::string& path) { image_ = path; }

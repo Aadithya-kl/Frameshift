@@ -1,6 +1,7 @@
 import math
 import pathlib
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -43,6 +44,27 @@ class Comparison(unittest.TestCase):
         held = analyze.held_out_advantages(rows, "tight60", "deadline")
         self.assertEqual(len(held), 3)
         self.assertAlmostEqual(held[2], .5)
+
+    def test_pooled_p99_is_not_an_average(self):
+        slow, fast = np.full(600, 20.), np.full(600, 10.)
+        self.assertEqual(analyze.pooled_p99(fast, slow, .5), 20)
+        self.assertEqual(analyze.pooled_p99(fast, slow, .005), 10)
+        # Shares are of time, not of frames.
+        self.assertAlmostEqual(analyze.pooled_p99(np.linspace(0, 1, 1001), np.linspace(0, 1, 1001), .3), .99, places=2)
+
+    def test_pooled_comparison_reads_traces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            raw, rows = pathlib.Path(folder), []
+            for block in range(2):
+                for condition, rate, cost in (("graphics_only", 0, 10), ("bucket_0.5", 20, 12), ("deadline", 10, 10.5)):
+                    rows.append(row(block, condition, rate, cost))
+                    start = np.arange(600) * 16.
+                    np.savez(raw / f"{block}_tight60_{condition}.npz", frames=np.column_stack([start, start + cost]), window=[0, 1e4],
+                             units=np.array([[0, 9900 if block else 5000, 0, 1]]))
+            best, held = analyze.pooled_advantages(rows, "tight60", "deadline", raw)
+            np.testing.assert_allclose(best, [1.5, 1.5])
+            np.testing.assert_allclose(held, [1.5, 1.5])
+            self.assertEqual(len(analyze.late_trials(rows, raw)), 2)
 
     def test_adaptive_points_never_form_the_frontier(self):
         self.assertTrue(analyze.is_static("fixed_2ms") and analyze.is_static("unrestricted"))

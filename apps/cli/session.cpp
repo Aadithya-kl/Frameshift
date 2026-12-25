@@ -5,7 +5,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <deque>
+#include <iostream>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <thread>
 
 #include "frameshift/channel.hpp"
 
@@ -61,8 +65,13 @@ public:
     bool generating = false;
 
     std::unique_ptr<Policy> tick(const RunMetrics& m, const ForegroundState& f, const Decision& d, double share) {
-        publish(m, f, d, share);
-        const Command c = channel_.command();
+        Command c;
+        try {
+            publish(m, f, d, share);
+            c = channel_.command();
+        } catch (const std::runtime_error&) {
+            return nullptr;  // a stalled viewer holds the lock; try again next time
+        }
         if (c.version != Snapshot::current_version || c.serial == serial_) return nullptr;
         serial_ = c.serial;
         controls_.paused = c.paused != 0;
@@ -159,6 +168,83 @@ private:
     unsigned ticks_ = 0;
 };
 
+// Prompts and replies as one JSON object per line, for programs that drive FrameShift.
+// A prompt is a line of text on standard input, with newlines written as \n and
+// backslashes as \\. End of input ends the session.
+class LineProtocol {
+public:
+    explicit LineProtocol(Controls& controls) : controls_(controls) {
+        // Reading blocks until the client writes or leaves, so the thread cannot be
+        // joined. It owns its share of the queue and otherwise only touches Controls,
+        // which lives as long as the process.
+        std::thread([input = input_, &controls] {
+            for (std::string line; std::getline(std::cin, line);) {
+                std::lock_guard lock(input->mutex);
+                input->lines.push_back(unescape(line));
+            }
+            std::lock_guard lock(input->mutex);
+            input->ended = true;
+        }).detach();
+    }
+
+    std::optional<std::string> take_prompt() {
+        finish_reply();
+        std::lock_guard lock(input_->mutex);
+        if (input_->lines.empty()) {
+            if (input_->ended) controls_.stop = true;
+            return std::nullopt;
+        }
+        std::string prompt = std::move(input_->lines.front());
+        input_->lines.pop_front();
+        replying_ = true;
+        tokens_ = 0;
+        return prompt;
+    }
+    bool replying() const { return replying_; }  // false while a viewer's prompt is answered
+    void token(const std::string& text) {
+        if (!replying_) return;
+        ++tokens_;
+        pending_ += text;
+        const size_t whole = complete_utf8(pending_);
+        if (!whole) return;
+        emit("{\"event\":\"text\",\"text\":" + json_string(pending_.substr(0, whole)) + "}");
+        pending_.erase(0, whole);
+    }
+    void error(const std::string& message) { if (replying_) emit("{\"event\":\"error\",\"message\":" + json_string(message) + "}"); }
+    void metrics(std::string report) { report_ = std::move(report); }
+    static void emit(const std::string& line) {
+        std::printf("%s\n", line.c_str());
+        std::fflush(stdout);
+    }
+
+private:
+    struct Input {
+        std::mutex mutex;
+        std::deque<std::string> lines;
+        bool ended = false;
+    };
+    static std::string unescape(const std::string& line) {
+        std::string out;
+        for (size_t i = 0; i < line.size(); ++i) {
+            if (line[i] == '\r' && i + 1 == line.size()) break;
+            if (line[i] == '\\' && i + 1 < line.size()) out += line[++i] == 'n' ? '\n' : line[i];
+            else out += line[i];
+        }
+        return out;
+    }
+    void finish_reply() {
+        if (!std::exchange(replying_, false)) return;
+        pending_.clear();  // a character cut off by the token limit
+        emit("{\"event\":\"done\",\"tokens\":" + std::to_string(tokens_) + ",\"session\":" + report_ + "}");
+    }
+
+    Controls& controls_;
+    std::shared_ptr<Input> input_ = std::make_shared<Input>();
+    std::string pending_, report_ = "null";
+    long tokens_ = 0;
+    bool replying_ = false;
+};
+
 }  // namespace
 
 int run_session(const Settings& s, SessionKind kind, Controls& controls) {
@@ -189,28 +275,37 @@ int run_session(const Settings& s, SessionKind kind, Controls& controls) {
     try {
         link.emplace(monitor, s, controls);
     } catch (const std::runtime_error& e) {
-        if (kind == SessionKind::serve) throw;  // useless without its channel
+        if (kind == SessionKind::serve && !s.json) throw;  // useless without its channel
         std::fprintf(stderr, "no live view: %s\n", e.what());
     }
 
+    std::optional<LineProtocol> lines;
+    if (kind == SessionKind::serve && s.json) lines.emplace(controls);
+
     Sleeper sleeper;
     RunHooks hooks;
-    if (link) hooks.tick = [&](const RunMetrics& m, const ForegroundState& f, const Decision& d, double share) {
+    hooks.tick = [&](const RunMetrics& m, const ForegroundState& f, const Decision& d, double share) -> std::unique_ptr<Policy> {
+        if (lines && lines->replying() && !backend->units_available()) lines->metrics(to_json(m, link ? link->policy().name : s.policy.name, backend->kinds()));
+        if (!link) return nullptr;
         link->generating = backend->units_available() > 0;
         return link->tick(m, f, d, share);
     };
     hooks.token = [&](const GeneratedToken& t) {
         if (link) link->text += t.text;
+        if (lines) lines->token(t.text);
         if (!s.json && kind == SessionKind::generate) { std::fputs(t.text.c_str(), stdout); std::fflush(stdout); }
     };
     if (kind == SessionKind::serve) {
         hooks.refill = [&] {
-            if (const auto prompt = link->take_prompt()) {
-                link->text.clear();
+            auto prompt = lines ? lines->take_prompt() : std::nullopt;
+            if (!prompt && link) prompt = link->take_prompt();
+            if (prompt) {
+                if (link) link->text.clear();
                 try {
                     model->begin(*prompt, s.max_tokens, s.chat);
                 } catch (const std::invalid_argument& e) {
-                    link->text = std::string("[") + e.what() + "]";
+                    if (link) link->text = std::string("[") + e.what() + "]";
+                    if (lines) lines->error(e.what());
                 }
             } else {
                 sleeper.sleep(10'000'000);
@@ -228,12 +323,14 @@ int run_session(const Settings& s, SessionKind kind, Controls& controls) {
     }
 
     std::fprintf(stderr, "ready\n");
+    if (lines) LineProtocol::emit("{\"event\":\"ready\"}");
     Runtime runtime(*backend, monitor, cost);
     const RunMetrics metrics = runtime.run(make_policy(s.policy), {s.seconds, !s.trace.empty()}, controls, hooks);
     if (kind == SessionKind::compute) std::fprintf(stderr, "%s\n", backend->describe().c_str());
     if (!s.trace.empty()) write_trace(s.trace, runtime.records());
     const std::string report = to_json(metrics, link ? link->policy().name : s.policy.name, backend->kinds());
-    if (s.json) std::printf("%s\n", report.c_str());
+    if (lines) LineProtocol::emit("{\"event\":\"closed\",\"session\":" + report + "}");
+    else if (s.json) std::printf("%s\n", report.c_str());
     else std::fprintf(stderr, "\n%s\n", report.c_str());
     return 0;
 }

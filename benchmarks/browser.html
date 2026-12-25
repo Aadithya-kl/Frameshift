@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FrameShift browser load</title>
+<style>html,body{margin:0;background:#111}canvas{display:block}</style>
+<canvas id="view" width="1280" height="720"></canvas>
+<script>
+// An ordinary WebGL page that knows nothing about FrameShift. It reports the time
+// stamps of its own animation frames, then stops.
+const query = new URLSearchParams(location.search);
+const seconds = Number(query.get("seconds")), steps = Number(query.get("steps"));
+const gl = document.getElementById("view").getContext("webgl2", {powerPreference: "high-performance", antialias: false});
+const shader = (type, text) => {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, text);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+};
+const program = gl.createProgram();
+gl.attachShader(program, shader(gl.VERTEX_SHADER, `#version 300 es
+void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }`));
+gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform float time; uniform int steps; out vec4 color;
+void main() {
+  vec2 p = gl_FragCoord.xy / 360. - vec2(1.78, 1.);
+  float light = 0.;
+  for (int i = 0; i < steps; ++i) {
+    p = mat2(.8, .6, -.6, .8) * abs(p) - .35 + .02 * sin(time);
+    light += exp(-8. * abs(p.x * p.y));
+  }
+  light /= float(steps);
+  color = vec4(light, light * light, sqrt(light), 1.);
+}`));
+gl.linkProgram(program);
+gl.useProgram(program);
+gl.uniform1i(gl.getUniformLocation(program, "steps"), steps);
+const time = gl.getUniformLocation(program, "time");
+const info = gl.getExtension("WEBGL_debug_renderer_info");
+const stamps = [];
+const start = performance.now();
+function frame(now) {
+  stamps.push(performance.timeOrigin + now);
+  gl.uniform1f(time, now / 1000);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (now - start < seconds * 1000) requestAnimationFrame(frame);
+  else fetch("/result", {method: "POST", body: JSON.stringify({
+    renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown", stamps})}).then(() => { document.title = "done"; });
+}
+requestAnimationFrame(frame);
+</script>
