@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "benchmarks"))
-import analyze  # noqa: E402
-import run  # noqa: E402
+import analyze
+import run
 
 
 def row(block, condition, rate, p99, scenario="tight60"):
