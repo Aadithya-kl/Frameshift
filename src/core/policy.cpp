@@ -99,6 +99,7 @@ protected:
         if (seen.now - window_ < control_window) return false;
         window_ = seen.now;
         if (!seen.foreground.valid) { set_share(config_.min_share); return false; }
+        if (!seen.foreground.frame_start) { set_share(config_.max_share); return false; }  // nothing to protect
         if (seen.foreground.frames == frames_) {
             // A queue that never drains hides frame boundaries. That is saturation,
             // so back off instead of holding a share chosen for a lighter load.
@@ -162,6 +163,7 @@ private:
     void adapt(const Observation& seen) override {
         const ForegroundState& f = seen.foreground;
         if (!f.valid) { predictor_->reset(); set_share(config_.min_share); return; }
+        if (!f.frame_start) { set_share(config_.max_share); return; }
         const double period = 1e9 / config_.target_fps;
         if (f.active && static_cast<double>(seen.now - f.frame_start) > 2 * period) {
             set_share(config_.min_share);  // saturated: no frame boundaries to learn from

@@ -7,10 +7,14 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "sky.hpp"
@@ -23,6 +27,7 @@ struct Options {
     double seconds = 10;
     double target_fps = 60;  // 0 removes the frame limiter
     unsigned steps = 100;
+    unsigned in_flight = 1;  // frames the CPU may have queued, counting the one it is starting
     std::string scenario = "steady";
     std::string csv;
     std::string capture;  // binary PPM of the last frame
@@ -58,6 +63,7 @@ Options parse(int argc, char** argv) {
         if (name == "--seconds") o.seconds = parse_number(name, value, .1, 3600);
         else if (name == "--target-fps") o.target_fps = parse_number(name, value, 0, 1000);
         else if (name == "--steps") o.steps = static_cast<unsigned>(parse_number(name, value, 1, 5000));
+        else if (name == "--in-flight") o.in_flight = static_cast<unsigned>(parse_number(name, value, 1, 3));
         else if (name == "--scenario") o.scenario = value;
         else if (name == "--csv") o.csv = value;
         else if (name == "--capture") o.capture = value;
@@ -86,6 +92,65 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(window, message, w, l);
 }
+
+// Records when each frame's fence completes. Frame ids start at 1.
+class FrameWaiter {
+public:
+    explicit FrameWaiter(ID3D11Fence* fence) : fence_(fence), event_(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+        if (!event_) throw std::runtime_error("cannot create an event");
+        thread_ = std::thread([this] { loop(); });
+    }
+    ~FrameWaiter() {
+        if (thread_.joinable()) finish();
+        CloseHandle(event_);
+    }
+    FrameWaiter(const FrameWaiter&) = delete;
+    FrameWaiter& operator=(const FrameWaiter&) = delete;
+
+    void expect(UINT64 id) {
+        { std::lock_guard lock(mutex_); expected_ = id; }
+        changed_.notify_all();
+    }
+    void wait_for(UINT64 id) {
+        std::unique_lock lock(mutex_);
+        const bool ok = changed_.wait_for(lock, std::chrono::seconds(6), [&] { return failed_ || done_.size() >= id; });
+        if (!ok || failed_) throw std::runtime_error("GPU did not finish a frame");
+    }
+    std::vector<long long> finish() {
+        { std::lock_guard lock(mutex_); closing_ = true; }
+        changed_.notify_all();
+        thread_.join();
+        return done_;
+    }
+
+private:
+    void loop() {
+        for (UINT64 id = 1;; ++id) {
+            {
+                std::unique_lock lock(mutex_);
+                changed_.wait(lock, [&] { return closing_ || expected_ >= id; });
+                if (expected_ < id) return;
+            }
+            const bool ok = SUCCEEDED(fence_->SetEventOnCompletion(id, event_)) && WaitForSingleObject(event_, 5000) == WAIT_OBJECT_0;
+            const long long time = now();
+            {
+                std::lock_guard lock(mutex_);
+                if (ok) done_.push_back(time);
+                else failed_ = true;
+            }
+            changed_.notify_all();
+            if (!ok) return;
+        }
+    }
+    ID3D11Fence* fence_;
+    HANDLE event_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<long long> done_;
+    UINT64 expected_ = 0;
+    bool closing_ = false, failed_ = false;
+    std::thread thread_;
+};
 
 void write_image(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source, const std::string& path) {
     D3D11_TEXTURE2D_DESC desc;
@@ -167,9 +232,8 @@ int run(const Options& o) {
 
     ComPtr<ID3D11Fence> fence;
     check(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "CreateFence");
-    HANDLE finished = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (!finished || !timer) throw std::runtime_error("cannot create synchronization objects");
+    if (!timer) throw std::runtime_error("cannot create synchronization objects");
 
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency(&frequency);
@@ -177,6 +241,10 @@ int run(const Options& o) {
     const long long period = o.target_fps > 0 ? std::llround(ticks / o.target_fps) : 0;
     std::vector<Frame> frames;
     frames.reserve(static_cast<size_t>(o.seconds * (o.target_fps > 0 ? o.target_fps : 2000)) + 16);
+
+    // Completion times come from a separate thread, because with several frames in
+    // flight the rendering thread is busy with the next one.
+    FrameWaiter waiter(fence.Get());
 
     timeBeginPeriod(1);
     const long long begin = now();
@@ -194,6 +262,7 @@ int run(const Options& o) {
             SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
             WaitForSingleObject(timer, 1000);
         }
+        if (id > o.in_flight) waiter.wait_for(id - o.in_flight);
         const long long start = now();
         const double t = (start - begin) / ticks;
         if (t >= o.seconds) break;
@@ -208,14 +277,15 @@ int run(const Options& o) {
             break;
         }
         check(context4->Signal(fence.Get(), id), "Signal");
-        check(fence->SetEventOnCompletion(id, finished), "SetEventOnCompletion");
         check(chain->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
-        if (WaitForSingleObject(finished, 5000) != WAIT_OBJECT_0) throw std::runtime_error("GPU did not finish a frame");
-        frames.push_back({start, now(), steps});
+        waiter.expect(id);
+        frames.push_back({start, 0, steps});
+        if (o.in_flight == 1) waiter.wait_for(id);  // before pacing, so the limiter sees the real end
     }
+    const std::vector<long long> done = waiter.finish();
+    for (size_t i = 0; i < frames.size(); ++i) frames[i].done = done.at(i);
     timeEndPeriod(1);
     CloseHandle(timer);
-    CloseHandle(finished);
     if (IsWindow(window)) DestroyWindow(window);
 
     if (!o.csv.empty()) {

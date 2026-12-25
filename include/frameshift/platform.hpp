@@ -35,7 +35,7 @@ struct Adapter {
 };
 std::vector<Adapter> list_adapters();
 
-std::uint32_t find_process(const std::string& executable);  // 0 if not running
+std::vector<std::uint32_t> find_processes(const std::string& executable);
 std::uint32_t focused_process();
 std::string process_name(std::uint32_t pid);
 
@@ -47,7 +47,7 @@ bool set_gpu_priority(const std::string& level);
 // Manager's GPU column. Needs no elevation, injection or cooperation.
 class QueueCounters {
 public:
-    struct Sample { std::uint64_t submitted, completed, running_100ns; };
+    struct Sample { std::uint64_t submitted, completed; };
     explicit QueueCounters(const Adapter& adapter);
     ~QueueCounters();
     QueueCounters(const QueueCounters&) = delete;
@@ -57,7 +57,6 @@ public:
     void close();
     std::optional<Sample> read() const;
     bool alive() const;
-    size_t engines() const { return nodes_.size(); }
 
 private:
     std::uint64_t luid_;

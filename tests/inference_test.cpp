@@ -1,4 +1,6 @@
 // Needs a CUDA GPU and FRAMESHIFT_TEST_MODEL. Exit code 77 tells CTest "skipped".
+#include <cuda_runtime.h>
+
 #include <cstdlib>
 
 #include "check.hpp"
@@ -41,6 +43,12 @@ const std::vector<int>& reference() {
         return out;
     }();
     return ids;
+}
+
+size_t free_gpu_memory() {
+    size_t free = 0, total = 0;
+    CHECK(cudaMemGetInfo(&free, &total) == cudaSuccess);
+    return free;
 }
 
 std::unique_ptr<LanguageBackend> load(int layers, int context = 512) {
@@ -89,7 +97,10 @@ TEST("limits are enforced") {
 }
 
 TEST("repeated load and unload returns GPU memory") {
-    for (int i = 0; i < 6; ++i) generate(*load(2), 4);
+    generate(*load(2), 4);  // the first load also creates the CUDA context
+    const size_t before = free_gpu_memory();
+    for (int i = 0; i < 5; ++i) generate(*load(2), 4);
+    CHECK(free_gpu_memory() + (32u << 20) > before);
 }
 
 TEST("compute results match the CPU recurrence") {

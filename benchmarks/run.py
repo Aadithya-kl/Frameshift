@@ -9,6 +9,7 @@ drift (temperature, other software) spreads over all conditions.
 """
 import argparse
 import csv
+import hashlib
 import json
 import pathlib
 import random
@@ -24,7 +25,11 @@ SCENARIOS = {  # scene arguments; steps set the peak GPU cost of a frame
     "dynamic60": ["--steps", "2300", "--target-fps", "60", "--scenario", "dynamic"],
     "fast120": ["--steps", "900", "--target-fps", "120"],
     "uncapped": ["--steps", "1500", "--target-fps", "0"],
+    "queued": ["--steps", "1500", "--target-fps", "0", "--in-flight", "2"],
 }
+# The frame rate each policy is asked to protect. Without a limiter the scene alone
+# reaches about 100 FPS, and a user would accept a small loss.
+TARGETS = {"medium60": 60, "tight60": 60, "dynamic60": 60, "fast120": 120, "uncapped": 90, "queued": 90}
 CONDITIONS = {"graphics_only": None}
 CONDITIONS["unrestricted"] = ["--policy", "unrestricted"]
 CONDITIONS["unrestricted_whole_token"] = ["--policy", "unrestricted", "--layers-per-unit", "22"]
@@ -41,17 +46,64 @@ WARMUP = 1.5   # seconds of joint running that are discarded
 LOADING = 7.0  # allowance for process start and model load
 
 
-def sensors():
-    fields = "temperature.gpu,clocks.gr,clocks.mem,power.draw"
-    out = subprocess.run(["nvidia-smi", f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True, check=False).stdout
-    values = []
-    for text in out.strip().split(","):
-        try:
-            values.append(float(text))
-        except ValueError:
-            values.append(None)  # unsupported sensors stay missing
-    return dict(zip(("temperature_c", "core_mhz", "memory_mhz", "power_w"), values))
+SENSORS = {"temperature_c": "temperature.gpu", "core_mhz": "clocks.gr", "memory_mhz": "clocks.mem", "power_w": "power.draw"}
+
+
+class Sensors:
+    """One nvidia-smi process that reports every 500 ms for the whole trial, in every condition."""
+
+    def __init__(self, path):
+        self.path = path
+        with open(path, "w", encoding="ascii") as file:
+            self.process = subprocess.Popen(["nvidia-smi", f"--query-gpu={','.join(SENSORS.values())}",
+                                             "--format=csv,noheader,nounits", "--loop-ms=500"],
+                                            stdout=file, stderr=subprocess.DEVNULL)
+        self.started = now_ms()
+
+    def means(self, begin, end):
+        """Means over the measurement window. The sample times are approximate."""
+        rows = [[number(cell) for cell in line.split(",")] for line in self.path.read_text(encoding="ascii").splitlines()]
+        first, last = (int((t - self.started) / 500) for t in (begin, end))
+        rows = [r for r in rows[max(0, first):last + 1] if len(r) == len(SENSORS)]
+        columns = zip(SENSORS, zip(*rows)) if rows else []
+        return {name: float(np.mean(v)) if None not in v else None for name, v in columns}
+
+
+def number(text):
+    try:
+        return float(text)
+    except ValueError:
+        return None  # unsupported sensor
+
+
+def now_ms():
+    """The clock both traced programs use: QueryPerformanceCounter."""
+    return time.perf_counter_ns() / 1e6
+
+
+def stop(process):
+    if process.poll() is None:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def on_mains_power():
+    import ctypes
+
+    status = (ctypes.c_ubyte * 12)()
+    return bool(ctypes.windll.kernel32.GetSystemPowerStatus(status)) and status[0] == 1
+
+
+def model_steps(units, units_per_step, begin, end):
+    """Model evaluations finished in the window, counted in layer groups.
+
+    The last kind of unit is the output head. It is left out because it does not
+    run while a prompt is being read, whereas every step runs all layers.
+    """
+    layers = units_per_step - 1
+    inside = units[(units[:, 1] >= begin) & (units[:, 1] < end)]
+    first = inside[:, 2]
+    return float(np.sum(np.minimum(first + inside[:, 3], layers) - np.minimum(first, layers))) / layers
 
 
 def frame_metrics(frames, begin, end, target_fps):
@@ -76,57 +128,98 @@ def frame_metrics(frames, begin, end, target_fps):
     return row
 
 
+def read_frames(path):
+    with open(path, encoding="ascii") as file:
+        header = dict(part.split("=") for part in file.readline()[1:].split())
+    return np.loadtxt(path, delimiter=",", skiprows=2)[:, :2] / (int(header["qpc_frequency"]) / 1e3)
+
+
 def trial(options, raw, scenario, condition, seconds):
-    frames_csv, units_csv = raw / "frames.csv", raw / "units.csv"
+    paths = {name: raw / name for name in ("frames.csv", "units.csv", "sensors.csv", "inference.log")}
+    for path in paths.values():
+        path.unlink(missing_ok=True)  # a failed program must not leave the last trial's data behind
+    if not on_mains_power():
+        raise SystemExit("the computer is on battery, which changes GPU clocks: stopping")
     scene_args = SCENARIOS[scenario]
-    target_fps = float(scene_args[scene_args.index("--target-fps") + 1])
+    arguments = CONDITIONS[condition]
     total = LOADING + WARMUP + seconds + 1
-    before = sensors()
-    scene = subprocess.Popen([options.bin / "fs_scene.exe", "--seconds", str(total), "--csv", frames_csv, *scene_args],
-                             stdout=subprocess.DEVNULL)
     result = {}
-    during = {}
+    sensors = Sensors(paths["sensors.csv"])
+    processes = [sensors.process]
     try:
-        arguments = CONDITIONS[condition]
-        if arguments is None:
-            time.sleep(LOADING + WARMUP + seconds / 2)
-            during = sensors()
-        else:
+        scene = subprocess.Popen([options.bin / "fs_scene.exe", "--seconds", str(total), "--csv", paths["frames.csv"], *scene_args],
+                                 stdout=subprocess.DEVNULL)
+        processes.append(scene)
+        if arguments is not None:
             command = [options.bin / "frameshift.exe", "run", "--model", options.model, "--process", "fs_scene.exe",
-                       "--target-fps", str(target_fps or 60), "--loop", "true", "--seconds", str(WARMUP + seconds),
-                       "--json", "true", "--trace", units_csv, *arguments]
-            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as inference:
-                time.sleep(WARMUP + 1 + seconds / 2)
-                during = sensors()
-                output, _ = inference.communicate(timeout=seconds + 60)
+                       "--target-fps", str(TARGETS[scenario]), "--loop", "true", "--seconds", str(WARMUP + seconds),
+                       "--json", "true", "--trace", paths["units.csv"], *arguments]
+            with open(paths["inference.log"], "w", encoding="utf-8") as log:
+                inference = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True)
+            processes.append(inference)
+            output, _ = inference.communicate(timeout=total + 30)
+            finished = now_ms()
             if inference.returncode:
-                raise RuntimeError(f"frameshift exited with {inference.returncode}")
+                detail = paths["inference.log"].read_text(encoding="utf-8", errors="replace").strip()[-300:]
+                raise RuntimeError(f"frameshift exited with {inference.returncode}: {detail}")
             result = json.loads(output)
         if scene.wait(timeout=total + 30):
             raise RuntimeError("the scene failed")
     finally:
-        if scene.poll() is None:
-            scene.kill()
+        for process in reversed(processes):
+            stop(process)
 
-    with open(frames_csv, encoding="ascii") as file:
-        header = dict(part.split("=") for part in file.readline()[1:].split())
-    ticks_per_ms = int(header["qpc_frequency"]) / 1e3
-    frames = np.loadtxt(frames_csv, delimiter=",", skiprows=2)[:, :2] / ticks_per_ms
-    if CONDITIONS[condition] is None:
+    frames = read_frames(paths["frames.csv"])
+    units = np.empty((0, 4))
+    if arguments is None:
         begin = frames[0, 0] + (LOADING + WARMUP) * 1e3
     else:
-        units = np.loadtxt(units_csv, delimiter=",", skiprows=1, ndmin=2)
-        begin = units[0, 0] / 1e6 + WARMUP * 1e3
-        if units[-1, 1] / 1e6 > frames[-1, 1]:
-            raise RuntimeError("the scene ended before inference did")
+        if result["units"]:
+            units = np.loadtxt(paths["units.csv"], delimiter=",", skiprows=1, ndmin=2)
+            units[:, :2] /= 1e6
+            begin = units[0, 0] + WARMUP * 1e3
+        else:  # the policy never found room: a result, not a failure
+            begin = finished - (seconds + .5) * 1e3
+    end = begin + seconds * 1e3
+    if end > frames[-1, 1]:
+        raise RuntimeError("the scene ended before the measurement window did")
+    np.savez_compressed(raw / f"{options.block}_{scenario}_{condition}.npz", frames=frames, units=units, window=[begin, end])
+
     row = {"scenario": scenario, "condition": condition}
-    row |= frame_metrics(frames, begin, begin + seconds * 1e3, target_fps)
+    frame_limit = float(scene_args[scene_args.index("--target-fps") + 1])
+    row |= frame_metrics(frames, begin, end, frame_limit)
+    row["steps_per_second"] = model_steps(units, result["units_per_step"], begin, end) / seconds if result else 0.0
     for key in ("tokens_per_second", "first_token_ms", "token_gap_p50_ms", "token_gap_p99_ms", "gpu_share",
                 "cpu_share_of_one_core", "observed_interval_p99_ms", "observed_span_p99_ms"):
         row[key] = result.get(key)
-    row["temperature_before_c"] = before.get("temperature_c")
-    row |= {f"{k}_during": v for k, v in during.items()}
+    measured = sensors.means(begin, end)
+    row |= {name: measured.get(name) for name in SENSORS}
     return row
+
+
+def digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], capture_output=True, text=True, check=True, timeout=30,
+                          cwd=pathlib.Path(__file__).parent).stdout.strip()
+
+
+def describe(options):
+    """Everything that must stay the same for trials to belong to one experiment."""
+    gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,power.max_limit", "--format=csv,noheader"],
+                         capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+    return {"gpu": gpu, "windows": sys.getwindowsversion().build, "revision": git("rev-parse", "HEAD"),
+            "uncommitted_changes": bool(git("status", "--porcelain")),
+            "sha256": {name: digest(path) for name, path in (("fs_scene.exe", options.bin / "fs_scene.exe"),
+                                                             ("frameshift.exe", options.bin / "frameshift.exe"),
+                                                             ("model", options.model))},
+            "model": pathlib.Path(options.model).name, "seconds": options.seconds, "warmup": WARMUP,
+            "blocks": options.blocks, "seed": options.seed, "targets": {s: TARGETS[s] for s in options.scenarios},
+            "scenarios": {s: SCENARIOS[s] for s in options.scenarios},
+            "conditions": {c: CONDITIONS[c] for c in options.conditions}}
 
 
 def main():
@@ -134,9 +227,11 @@ def main():
     parser.add_argument("--bin", type=pathlib.Path, required=True, help="directory with fs_scene.exe and frameshift.exe")
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True, help="result directory")
-    parser.add_argument("--raw", type=pathlib.Path, help="scratch directory for traces (default: OUT/raw)")
-    parser.add_argument("--blocks", type=int, default=5)
-    parser.add_argument("--seconds", type=float, default=20, help="measured time; use multiples of 10 for dynamic60")
+    parser.add_argument("--raw", type=pathlib.Path, help="directory for per-trial traces (default: OUT/raw)")
+    parser.add_argument("--blocks", type=int, default=6)
+    parser.add_argument("--soak", type=float, default=180, help="seconds of discarded load before the first trial")
+    parser.add_argument("--allow-dirty", action="store_true", help="for trying things out, not for results")
+    parser.add_argument("--seconds", type=float, default=10, help="measured time; use multiples of 10 for dynamic60")
     parser.add_argument("--scenarios", nargs="*", default=list(SCENARIOS), choices=SCENARIOS)
     parser.add_argument("--conditions", nargs="*", default=list(CONDITIONS), choices=CONDITIONS)
     parser.add_argument("--seed", type=int, default=20261225)
@@ -150,15 +245,18 @@ def main():
     if path.exists():  # resume an interrupted run
         with open(path, newline="", encoding="utf-8") as file:
             done = {(r["block"], r["scenario"], r["condition"]) for r in csv.DictReader(file)}
-    smi = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,power.max_limit", "--format=csv,noheader"],
-                         capture_output=True, text=True, check=False).stdout.strip()
-    revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False,
-                              cwd=pathlib.Path(__file__).parent).stdout.strip()
-    meta = {"gpu": smi, "revision": revision, "model": pathlib.Path(options.model).name, "seconds": options.seconds,
-            "blocks": options.blocks, "seed": options.seed, "windows": sys.getwindowsversion().build,
-            "scenarios": {s: SCENARIOS[s] for s in options.scenarios},
-            "conditions": {c: CONDITIONS[c] for c in options.conditions}}
-    (options.out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    meta = describe(options)
+    if meta["uncommitted_changes"] and not options.allow_dirty:
+        parser.error("the source tree has uncommitted changes, so results could not be traced to a revision")
+    record = options.out / "metadata.json"
+    if done and json.loads(record.read_text(encoding="utf-8")) != meta:
+        parser.error(f"{path} was recorded with different programs or settings; use a new --out")
+    record.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+    if options.soak:  # bring the laptop to its working temperature; nothing is recorded
+        print(f"warming up for {options.soak:g} s", flush=True)
+        subprocess.run([options.bin / "fs_scene.exe", "--seconds", str(options.soak), *SCENARIOS["uncapped"]],
+                       stdout=subprocess.DEVNULL, check=True, timeout=options.soak + 60)
 
     shuffler = random.Random(options.seed)
     pairs = [(s, c) for s in options.scenarios for c in options.conditions]
@@ -169,9 +267,10 @@ def main():
         for position, (scenario, condition) in enumerate(order):
             if (str(block), scenario, condition) in done:
                 continue
+            options.block = block
             try:
                 row = {"block": block, "position": position} | trial(options, raw, scenario, condition, options.seconds)
-            except (RuntimeError, subprocess.TimeoutExpired, ValueError, OSError) as error:
+            except (RuntimeError, subprocess.TimeoutExpired, ValueError, KeyError, OSError) as error:
                 failures += 1
                 print(f"FAILED block {block} {scenario} {condition}: {error}", file=sys.stderr, flush=True)
                 continue
@@ -183,7 +282,7 @@ def main():
                 writer.writerow({k: f"{v:.4f}" if isinstance(v, float) else v for k, v in row.items()})
             print(f"{block} {scenario:10} {condition:27} p99 {row['response_p99_ms']:6.2f} ms  fps {row['mean_fps']:5.1f}  "
                   f"missed {row['missed_pct'] if row['missed_pct'] is None else round(row['missed_pct'], 2)}  "
-                  f"tok/s {row['tokens_per_second'] or 0:6.1f}  {row['temperature_c_during']} C", flush=True)
+                  f"steps/s {row['steps_per_second']:6.1f}  {row['core_mhz'] or 0:.0f} MHz  {row['temperature_c'] or 0:.0f} C", flush=True)
     return 1 if failures else 0
 
 

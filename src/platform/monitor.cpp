@@ -25,15 +25,29 @@ ForegroundMonitor::~ForegroundMonitor() {
 }
 
 void ForegroundMonitor::locate() {
-    std::uint32_t wanted = target_.pid;
-    if (!target_.process.empty()) wanted = counters_.alive() ? pid_.load() : find_process(target_.process);
-    else if (target_.follow_focus) wanted = focused_process();
-    if (wanted == pid_ && (wanted == 0 || counters_.alive())) return;
+    std::vector<std::uint32_t> wanted;
+    if (!target_.process.empty()) {
+        if (counters_.alive()) return;
+        wanted = find_processes(target_.process);
+    } else {
+        wanted = {target_.follow_focus ? focused_process() : target_.pid};
+        if (wanted[0] && wanted[0] == pid_ && counters_.alive()) return;
+    }
     tracker_.invalidate();
     counters_.close();
-    const auto access = wanted ? counters_.open(wanted) : QueueCounters::Access::gone;
-    denied_ = access == QueueCounters::Access::denied;
-    pid_ = access == QueueCounters::Access::ready ? wanted : 0;
+    pid_ = 0;
+    denied_ = false;
+    // Launchers and browsers run several processes under one name. The first one
+    // with GPU work is the one to protect.
+    for (const std::uint32_t pid : wanted) {
+        const auto access = pid ? counters_.open(pid) : QueueCounters::Access::gone;
+        if (access == QueueCounters::Access::ready) {
+            pid_ = pid;
+            denied_ = false;
+            return;
+        }
+        if (access == QueueCounters::Access::denied) denied_ = true;
+    }
 }
 
 void ForegroundMonitor::sample() {

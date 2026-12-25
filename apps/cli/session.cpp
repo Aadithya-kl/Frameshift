@@ -21,11 +21,12 @@ template <size_t N> void copy_text(char (&to)[N], const std::string& from) {
     to[length] = 0;
 }
 
-std::string to_json(const RunMetrics& m, const std::string& policy) {
+std::string to_json(const RunMetrics& m, const std::string& policy, int cycle) {
     std::string out = "{\"policy\":" + json_string(policy);
     const auto add = [&](const char* key, const std::string& value) { out += ",\"" + std::string(key) + "\":" + value; };
     add("seconds", json_number(m.seconds));
     add("units", std::to_string(m.units));
+    add("units_per_step", std::to_string(cycle));
     add("tokens", std::to_string(m.tokens));
     add("tokens_per_second", json_number(static_cast<double>(m.tokens) / m.seconds, m.seconds > 0));
     add("first_token_ms", json_number(m.first_token_ms, m.tokens > 0));
@@ -231,7 +232,7 @@ int run_session(const Settings& s, SessionKind kind, Controls& controls) {
     const RunMetrics metrics = runtime.run(make_policy(s.policy), {s.seconds, !s.trace.empty()}, controls, hooks);
     if (kind == SessionKind::compute) std::fprintf(stderr, "%s\n", backend->describe().c_str());
     if (!s.trace.empty()) write_trace(s.trace, runtime.records());
-    const std::string report = to_json(metrics, link ? link->policy().name : s.policy.name);
+    const std::string report = to_json(metrics, link ? link->policy().name : s.policy.name, backend->kinds());
     if (s.json) std::printf("%s\n", report.c_str());
     else std::fprintf(stderr, "\n%s\n", report.c_str());
     return 0;

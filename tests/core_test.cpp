@@ -79,8 +79,14 @@ TEST("tracker recovers from invalidation and counter reset") {
     CHECK(!t.state().valid);
     t.update(2 * ms, 100, 100);
     CHECK(t.state().valid && t.state().frames == 0);
-    t.update(3 * ms, 4, 4);
-    CHECK(t.state().frames == 0);
+    for (int i = 0; i < 5; ++i) {
+        t.update((10 + 20 * i) * ms, 101 + i, 100 + i);
+        t.update((12 + 20 * i) * ms, 101 + i, 101 + i);
+        t.update((14 + 20 * i) * ms, 101 + i, 101 + i);
+    }
+    CHECK(t.state().frames == 5 && t.state().period_ns == 20.0 * ms);
+    t.update(200 * ms, 4, 4);  // the counter restarted
+    CHECK(t.state().valid && t.state().frames == 0 && t.state().period_ns == 0);
 }
 
 TEST("predictors converge on a constant and stay finite") {
@@ -281,6 +287,48 @@ TEST("empty queues never consume a scheduling slot") {
         }
         o.units_available = 1;
         if (name == "fixed") CHECK(p->decide(o).units == 1);
+    }
+}
+
+TEST("a cost estimate that is too low recovers under constant contention") {
+    UnitCost cost(1);
+    cost.add(0, 1, 100);
+    // The GPU slowed down to 150; every unit also waits for a different time.
+    for (int i = 0; i < 31; ++i) cost.add(0, 1, 150 + 40 * (i % 5), true);
+    CHECK(cost.estimate(0) == 100);
+    cost.add(0, 1, 700, true);
+    CHECK(cost.estimate(0) == 150);
+}
+
+TEST("hybrid keeps a wider guard after collisions") {
+    // Frames start every 10 ms. Each time the policy runs a unit in the gap, a
+    // colliding frame arrives early; the gap must then be left sooner.
+    auto p = make_policy(named("hybrid"));
+    const auto still_runs_at = [&](Nanos frame, double before_due_ms) {
+        ForegroundState f;
+        f.valid = true;
+        f.frame_start = frame;
+        f.period_ns = 10.0 * ms;
+        return p->decide({frame + 10 * ms - static_cast<Nanos>(before_due_ms * 1e6), f, .4e6, 1}).units == 1;
+    };
+    p->completed(1, 2, 1);
+    CHECK(still_runs_at(1000 * ms, 1.0));
+    for (int i = 1; i <= 8; ++i) {
+        const Nanos frame = (1000 + 10 * i) * ms;
+        p->completed(frame - 200'000, frame + 200'000, 1);  // was running when the frame began
+        still_runs_at(frame, 5);
+    }
+    CHECK(!still_runs_at(1080 * ms, 1.0));
+    CHECK(still_runs_at(1080 * ms, 4.0));
+}
+
+TEST("feedback policies claim the GPU when nothing needs protecting") {
+    for (const char* name : {"reactive", "pid", "predictive"}) {
+        auto p = make_policy(named(name));
+        Observation o{ms, {}, .4e6, 1};
+        o.foreground.valid = true;
+        for (int i = 0; i < 10; ++i, o.now += 50 * ms) p->decide(o);
+        CHECK(p->share() == PolicyConfig{}.max_share);
     }
 }
 

@@ -67,7 +67,10 @@ public:
 
     int kinds() const override { return static_cast<int>(graphs_.size()); }
     int next_kind() const override { return segment_; }
-    int units_available() const override { return active_ ? kinds() - segment_ : 0; }
+    int units_available() const override {
+        // The output head is skipped while the prompt is read: its logits are not used.
+        return active_ ? kinds() - (reading() ? 1 : 0) - segment_ : 0;
+    }
 
     void run(int units) override {
         if (units < 1 || units > units_available()) throw std::logic_error("more units requested than available");
@@ -76,18 +79,13 @@ public:
             host_[1] = position_;
             FS_CUDA(cudaMemcpyAsync(ints_, host_, 2 * sizeof(int), cudaMemcpyHostToDevice, stream_));
         }
-        // The output head is skipped while the prompt is read: its logits are not used.
-        const bool reading = position_ + 1 < static_cast<int>(prompt_.size());
         for (int i = 0; i < units; ++i) {
-            const bool head = segment_ + i == kinds() - 1;
-            if (head && reading) continue;
             FS_CUDA(cudaGraphLaunch(graphs_[static_cast<size_t>(segment_ + i)], stream_));
-            if (head) FS_CUDA(cudaMemcpyAsync(host_ + 2, ints_ + 2, sizeof(int), cudaMemcpyDeviceToHost, stream_));
+            if (segment_ + i == kinds() - 1) FS_CUDA(cudaMemcpyAsync(host_ + 2, ints_ + 2, sizeof(int), cudaMemcpyDeviceToHost, stream_));
         }
         FS_CUDA(cudaStreamSynchronize(stream_));
         segment_ += units;
-        if (reading && segment_ == kinds() - 1) ++segment_;
-        if (segment_ == kinds()) finish_step(reading);
+        if (units_available() == 0) finish_step();
     }
 
     void calibrate(UnitCost& cost) override {
@@ -289,10 +287,13 @@ private:
         });
     }
 
-    void finish_step(bool reading) {
+    bool reading() const { return position_ + 1 < static_cast<int>(prompt_.size()); }
+
+    void finish_step() {
+        const bool prompt_step = reading();
         segment_ = 0;
         ++position_;
-        if (reading) return;
+        if (prompt_step) return;
         const int token = host_[2];
         if (token == tokenizer_.eos()) { active_ = false; return; }
         pending_ = {tokenizer_.decode(last_, token), token};

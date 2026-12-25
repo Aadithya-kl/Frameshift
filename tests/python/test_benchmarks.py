@@ -11,7 +11,7 @@ import run
 
 
 def row(block, condition, rate, p99, scenario="tight60"):
-    return {"block": block, "scenario": scenario, "condition": condition, "tokens_per_second": rate, "response_p99_ms": p99}
+    return {"block": block, "scenario": scenario, "condition": condition, "steps_per_second": rate, "response_p99_ms": p99}
 
 
 class Hull(unittest.TestCase):
@@ -28,11 +28,21 @@ class Comparison(unittest.TestCase):
     def test_advantage_is_paired_within_blocks(self):
         rows = []
         for block, drift in enumerate((0, 5)):  # drift shared by a whole block must cancel
-            rows += [row(block, "graphics_only", None, 10 + drift), row(block, "bucket_0.5", 20, 12 + drift),
+            rows += [row(block, "graphics_only", 0, 10 + drift), row(block, "bucket_0.5", 20, 12 + drift),
                      row(block, "deadline", 10, 10.5 + drift)]
         values, beyond = analyze.advantages(rows, "tight60", "deadline")
         self.assertEqual(beyond, 0)
         np.testing.assert_allclose(values, [.5, .5])
+
+    def test_held_out_choice_ignores_luck_in_the_judged_block(self):
+        rows = []
+        for block, lucky in enumerate((12, 12, 8)):  # fixed_2ms is usually bad, once lucky
+            rows += [row(block, "graphics_only", 0, 10), row(block, "bucket_0.5", 20, 12),
+                     row(block, "fixed_2ms", 10, lucky), row(block, "deadline", 10, 10.5)]
+        np.testing.assert_allclose(analyze.advantages(rows, "tight60", "deadline")[0], [.5, .5, -2.5])
+        held = analyze.held_out_advantages(rows, "tight60", "deadline")
+        self.assertEqual(len(held), 3)
+        self.assertAlmostEqual(held[2], .5)
 
     def test_adaptive_points_never_form_the_frontier(self):
         self.assertTrue(analyze.is_static("fixed_2ms") and analyze.is_static("unrestricted"))
@@ -62,6 +72,17 @@ class Metrics(unittest.TestCase):
         self.assertAlmostEqual(m["missed_pct"], .5)
         self.assertAlmostEqual(m["longest_interval_ms"], 30)
         self.assertAlmostEqual(m["mean_fps"], 62.5)
+
+    def test_steps_count_layers_and_not_the_head(self):
+        # Three units per step: two layer groups and the head. The first step reads the prompt.
+        units = np.array([[0, 1, 0, 1], [1, 2, 1, 1], [2, 3, 0, 1], [3, 4, 1, 2], [4, 5, 0, 3], [5, 99, 0, 3]], float)
+        self.assertEqual(run.model_steps(units, 3, 0, 10), 3)
+        self.assertEqual(run.model_steps(units, 3, 3, 10), 2)  # a unit counts where it ends
+        self.assertEqual(run.model_steps(np.empty((0, 4)), 3, 0, 10), 0)
+
+    def test_every_scenario_has_a_target(self):
+        self.assertEqual(set(run.SCENARIOS), set(run.TARGETS))
+        self.assertEqual(set(run.SCENARIOS), set(analyze.TITLES))
 
     def test_short_window_is_an_error(self):
         with self.assertRaises(RuntimeError):

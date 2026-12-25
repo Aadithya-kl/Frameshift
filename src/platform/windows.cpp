@@ -76,16 +76,16 @@ std::vector<Adapter> list_adapters() {
     return found;
 }
 
-std::uint32_t find_process(const std::string& executable) {
+std::vector<std::uint32_t> find_processes(const std::string& executable) {
+    std::vector<std::uint32_t> found;
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    if (snapshot == INVALID_HANDLE_VALUE) return found;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof entry;
-    std::uint32_t pid = 0;
-    for (BOOL more = Process32FirstW(snapshot, &entry); more && !pid; more = Process32NextW(snapshot, &entry))
-        if (_stricmp(narrow(entry.szExeFile).c_str(), executable.c_str()) == 0) pid = entry.th32ProcessID;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        if (_stricmp(narrow(entry.szExeFile).c_str(), executable.c_str()) == 0) found.push_back(entry.th32ProcessID);
     CloseHandle(snapshot);
-    return pid;
+    return found;
 }
 
 std::uint32_t focused_process() {
@@ -171,7 +171,6 @@ std::optional<QueueCounters::Sample> QueueCounters::read() const {
         const auto& render = result.PacketStatistics.QueuePacket[D3DKMT_RenderCommandBuffer];
         total.submitted += render.PacketSubmited;
         total.completed += render.PacketCompleted;
-        total.running_100ns += static_cast<std::uint64_t>(result.RunningTime.QuadPart);
     }
     return total;
 }

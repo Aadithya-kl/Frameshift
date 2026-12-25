@@ -1,6 +1,7 @@
 // Windows only, no GPU needed: the backend is a fake that just takes time.
 #include <windows.h>
 
+#include <algorithm>
 #include <cstring>
 #include <thread>
 
@@ -78,8 +79,9 @@ TEST("clock and sleeper agree") {
 TEST("processes are found by name") {
     const std::string self = process_name(GetCurrentProcessId());
     CHECK(!self.empty());
-    CHECK(find_process(self) != 0);
-    CHECK(find_process("no-such-process.exe") == 0);
+    const auto found = find_processes(self);
+    CHECK(std::find(found.begin(), found.end(), GetCurrentProcessId()) != found.end());
+    CHECK(find_processes("no-such-process.exe").empty());
     CHECK(process_name(0xFFFFFFFC).empty());
 }
 

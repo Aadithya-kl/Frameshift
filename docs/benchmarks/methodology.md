@@ -1,7 +1,7 @@
 # Benchmark methodology
 
-This page was written before the measurements it governs. Changes made afterwards are
-listed at the end.
+This page was written, and revised after pilot runs, before the measurements it governs.
+Changes made afterwards are listed at the end.
 
 ## Question
 
@@ -18,8 +18,9 @@ foreground less than a well-chosen static throttle?
 - **Background:** `frameshift run`, generating text with TinyLlama-1.1B-Chat (4-bit)
   under one policy.
 
-Both use the QueryPerformanceCounter clock, so the measurement window is the time both
-ran, minus a 1.5 s warm-up.
+Both use the QueryPerformanceCounter clock. The measurement window is 10 s long and
+starts 1.5 s after the first inference unit. `nvidia-smi` reports clocks, temperature and
+power twice a second in every trial, graphics-only ones included.
 
 | Scenario | Frame limit | Load |
 |---|---|---|
@@ -27,22 +28,36 @@ ran, minus a 1.5 s warm-up.
 | `tight60` | 60 | about nine tenths of the frame period |
 | `dynamic60` | 60 | repeats every 10 s: light, medium, heavy, 200 ms spikes, light |
 | `fast120` | 120 | about seven tenths of the frame period |
-| `uncapped` | none | GPU-bound |
+| `uncapped` | none | GPU-bound, one frame at a time |
+| `queued` | none | GPU-bound, a second frame always queued, as in most engines |
 
 A block contains every scenario and condition once, in random order. Blocks are the unit
-of replication.
+of replication; six are planned. Three minutes of discarded load bring the laptop to its
+working temperature first. A run stops if the laptop loses mains power.
+
+Policies are told to protect the frame limit, or 90 FPS where there is none (the scene
+reaches about 100 FPS there on its own).
+
+The runner refuses to start from a modified source tree. It records the revision and
+SHA-256 of both programs and the model, and will not add trials to results made with
+others. A policy that never finds
+room for a unit counts as zero throughput, not as a failure. Failed trials are reported and can be repeated; they are never replaced by
+older data.
 
 ## Metrics
 
-- **Response time:** from the start of a frame to GPU completion. This is the primary
+- **Response time (render completion):** from the start of a frame to GPU completion. This is the primary
   foreground metric (p99), because a frame limiter hides contention from the frame rate
   until a deadline is missed.
 - **Missed frames:** response longer than one frame period.
 - **Interval, mean FPS, 1% low:** completion to completion. The 1% low is the reciprocal
   of the mean of the slowest 1% of intervals.
-- **Throughput:** generated tokens per second. Reading the prompt is included in the time.
+- **Throughput:** model steps per second inside the window, counted in layer groups, so
+  a step in progress at either edge counts in part. Reading a prompt token and generating
+  one are both a step. Generated tokens per second over the whole run is also reported,
+  but it is not used for matching: slow conditions spend more of their time on the prompt.
 
-For `uncapped`, mean FPS is the primary metric.
+For `uncapped` and `queued`, mean FPS is the primary metric.
 
 ## Analysis plan
 
@@ -50,22 +65,26 @@ For `uncapped`, mean FPS is the primary metric.
    `fixed_*`, `unrestricted`, and `graphics_only` at zero tokens/s) form a set of
    (throughput, disturbance) points. The frontier is the lower convex hull of that set:
    any point on it could be reached by a static setting or by alternating between two.
-   This favours the static side.
+   Picking the settings that did best in each block favours the static side.
 2. **Comparison.** The advantage of an adaptive policy is the frontier's disturbance at
    the policy's own throughput minus the policy's disturbance, paired within a block.
+   As a secondary analysis, the static mix is chosen on the other blocks and judged on
+   the block left out, which removes that favour.
 3. **Uncertainty.** Mean over blocks with a 95% t interval.
 4. **Decision.** `deadline` and `hybrid` are the primary candidates. An advantage counts
    if its interval excludes zero *and* its mean is at least 0.3 ms of p99 response (or
-   1% of mean FPS for `uncapped`). Anything smaller is reported as no practical
+   1% of mean FPS for `uncapped` and `queued`). Anything smaller is reported as no practical
    difference. The other policies are exploratory.
 
 ## Known limits
 
 - One laptop, one driver, one model, one synthetic renderer.
 - Response time ends at GPU completion. Composition and scan-out are not measured.
-- The renderer waits for each frame before starting the next. Engines that queue frames
-  behave differently.
-- An idle GPU lowers its clocks. Background work can keep them high and make light
-  frames *faster* than with graphics alone, so a negative disturbance is possible.
-- Five blocks give wide intervals. Tail values within a trial come from a few hundred
-  frames.
+- In every scenario but `queued`, the renderer waits for each frame before starting the
+  next. That leaves clean gaps, which suits the policies that look for them.
+- A lightly loaded GPU lowers its clocks: in pilots, 1732 MHz for `medium60` alone and
+  about 1980 MHz with inference. Light frames can therefore be *faster* with inference
+  than without. `graphics_only` is not a like-for-like baseline there, and no slowdown
+  against it is claimed for `medium60`. Fixing the clocks needs administrator rights.
+- Six blocks give wide intervals. Tail values within a trial come from 600 to 1200
+  frames, so p99 rests on 6 to 12 of them.
