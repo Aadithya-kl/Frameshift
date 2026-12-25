@@ -23,7 +23,8 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
     auto* language = dynamic_cast<LanguageBackend*>(&backend_);
     const Nanos started = clock_ns();
     const double cpu_before = process_cpu_seconds();
-    Nanos busy = 0, last_token = started, last_tick = started, last_frame = 0;
+    Nanos busy = 0, last_tick = started, last_frame = 0;
+    Nanos asked = started, last_token = 0;  // of the current reply; 0: no token yet
     Decision decision;
     ForegroundState foreground;
     monitor_.take_frames();
@@ -49,7 +50,14 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
             if (auto next = hooks.tick(m, foreground, decision, policy->share())) policy = std::move(next);
         }
         const int available = backend_.units_available();
-        if (!available) break;
+        if (!available) {
+            if (!hooks.refill || !hooks.refill()) break;
+            if (backend_.units_available()) {
+                asked = clock_ns();
+                last_token = 0;
+            }
+            continue;
+        }
         if (controls.paused) {
             decision = {0, longest_wait, "paused"};
             sleeper.sleep(longest_wait);
@@ -75,7 +83,8 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
         m.units += units;
         if (limits.record_units && records_.size() < (1u << 22)) records_.push_back({begin, end, kind, units});
         if (GeneratedToken token; language && language->take_token(token)) {
-            if (++m.tokens == 1) m.first_token_ms = static_cast<double>(end - started) / 1e6;
+            ++m.tokens;
+            if (!last_token) m.first_token_ms = static_cast<double>(end - asked) / 1e6;
             else keep(m.token_gaps_ms, static_cast<double>(end - last_token) / 1e6);
             last_token = end;
             if (hooks.token) hooks.token(token);

@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 
 #include "check.hpp"
+#include "frameshift/config.hpp"
 #include "frameshift/predictor.hpp"
 #include "frameshift/simulator.hpp"
 #include "frameshift/unit_cost.hpp"
@@ -215,6 +218,41 @@ TEST("units larger than any gap still run at the minimum share") {
     auto load = steady(8);
     load.unit_ms = 20;
     CHECK(simulate(named("hybrid"), load).units > 0);
+}
+
+TEST("settings reject malformed input") {
+    Settings s;
+    s.set("target-fps", "120");
+    CHECK(s.policy.target_fps == 120);
+    for (const char* bad : {"", "abc", "12x", "nan", "inf", "1e999"}) CHECK_THROWS(s.set("target-fps", bad));
+    CHECK_THROWS(s.set("max-units", "1.5"));
+    CHECK_THROWS(s.set("pid", "-4"));
+    CHECK_THROWS(s.set("json", "yes"));
+    CHECK_THROWS(s.set("no-such-setting", "1"));
+    s.set("policy", "nonsense");
+    CHECK_THROWS(s.validate());
+    s = {};
+    s.set("loop", "true");
+    CHECK_THROWS(s.validate());  // would never end
+}
+
+TEST("settings files report the offending line") {
+    const char* path = "frameshift-settings-test.conf";
+    std::ofstream(path) << "# comment\n\n policy = deadline \nprompt = a = b\n";
+    Settings s;
+    s.load(path);
+    CHECK(s.policy.name == "deadline");
+    CHECK(s.prompt == "a = b");
+    std::ofstream(path) << "policy = pid\nduty = lots\n";
+    std::string message;
+    try { s.load(path); } catch (const std::invalid_argument& e) { message = e.what(); }
+    std::remove(path);
+    CHECK(message.find(":2:") != std::string::npos);
+    CHECK_THROWS(s.load("no-such-file.conf"));
+}
+
+TEST("json strings are escaped") {
+    CHECK(json_string("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
 }
 
 int main() { return run_tests(); }

@@ -3,7 +3,6 @@
 #include <windows.h>
 #include <timeapi.h>
 #include <d3d11_4.h>
-#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
@@ -34,20 +33,6 @@ struct Frame {
     long long start, done;
     unsigned steps;
 };
-
-struct Constants {
-    float time;
-    unsigned steps;
-    float view[2];
-};
-
-void check(HRESULT result, const char* what) {
-    if (FAILED(result)) {
-        char text[160];
-        std::snprintf(text, sizeof text, "%s failed (0x%08lx)", what, static_cast<unsigned long>(result));
-        throw std::runtime_error(text);
-    }
-}
 
 long long now() {
     LARGE_INTEGER t;
@@ -100,15 +85,6 @@ unsigned load(const Options& o, double t) {
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(window, message, w, l);
-}
-
-ComPtr<ID3DBlob> compile(const char* entry, const char* target) {
-    ComPtr<ID3DBlob> code, errors;
-    const HRESULT result = D3DCompile(sky_source, sizeof sky_source - 1, "sky", nullptr, nullptr, entry, target,
-                                      D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-    if (FAILED(result) && errors) throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
-    check(result, "D3DCompile");
-    return code;
 }
 
 void write_image(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source, const std::string& path) {
@@ -187,14 +163,7 @@ int run(const Options& o) {
     check(chain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer");
     check(device->CreateRenderTargetView(back.Get(), nullptr, &target), "CreateRenderTargetView");
 
-    const auto vertex_code = compile("vertex", "vs_5_0"), pixel_code = compile("pixel", "ps_5_0");
-    ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> pixel;
-    check(device->CreateVertexShader(vertex_code->GetBufferPointer(), vertex_code->GetBufferSize(), nullptr, &vertex), "vertex shader");
-    check(device->CreatePixelShader(pixel_code->GetBufferPointer(), pixel_code->GetBufferSize(), nullptr, &pixel), "pixel shader");
-    const D3D11_BUFFER_DESC constant_desc{sizeof(Constants), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
-    ComPtr<ID3D11Buffer> constants;
-    check(device->CreateBuffer(&constant_desc, nullptr, &constants), "constant buffer");
+    Sky sky(device.Get());
 
     ComPtr<ID3D11Fence> fence;
     check(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "CreateFence");
@@ -231,16 +200,8 @@ int run(const Options& o) {
         // A limiter keeps its cadence after a small slip and restarts after a large one.
         next = std::max(next + period, start);
 
-        const Constants values{static_cast<float>(t), load(o, t), {static_cast<float>(.05 * std::sin(t * .3)), 0}};
-        context->UpdateSubresource(constants.Get(), 0, nullptr, &values, 0, 0);
-        const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(width), static_cast<float>(height), 0, 1};
-        context->RSSetViewports(1, &viewport);
-        context->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->VSSetShader(vertex.Get(), nullptr, 0);
-        context->PSSetShader(pixel.Get(), nullptr, 0);
-        context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
-        context->Draw(3, 0);
+        const unsigned steps = load(o, t);
+        sky.draw(context.Get(), target.Get(), width, height, static_cast<float>(t), steps, static_cast<float>(.05 * std::sin(t * .3)));
         // Flip-discard leaves buffer contents undefined after Present, so read before it.
         if (!o.capture.empty() && t + .1 >= o.seconds) {
             write_image(device.Get(), context.Get(), back.Get(), o.capture);
@@ -250,7 +211,7 @@ int run(const Options& o) {
         check(fence->SetEventOnCompletion(id, finished), "SetEventOnCompletion");
         check(chain->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
         if (WaitForSingleObject(finished, 5000) != WAIT_OBJECT_0) throw std::runtime_error("GPU did not finish a frame");
-        frames.push_back({start, now(), values.steps});
+        frames.push_back({start, now(), steps});
     }
     timeEndPeriod(1);
     CloseHandle(timer);

@@ -6,7 +6,7 @@ target_include_directories(fs_core PUBLIC ${PROJECT_SOURCE_DIR}/include ${PROJEC
 target_link_libraries(fs_core PRIVATE fs_options)
 
 if(WIN32)
-  add_library(fs_platform STATIC platform/windows.cpp platform/monitor.cpp platform/runtime.cpp)
+  add_library(fs_platform STATIC platform/windows.cpp platform/monitor.cpp platform/runtime.cpp platform/channel.cpp)
   target_link_libraries(fs_platform PUBLIC fs_core gdi32 dxgi user32 PRIVATE fs_options)
 endif()
 
