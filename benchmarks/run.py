@@ -134,6 +134,15 @@ def read_frames(path):
     return np.loadtxt(path, delimiter=",", skiprows=2)[:, :2] / (int(header["qpc_frequency"]) / 1e3)
 
 
+def read_units(path, expected_units):
+    """Check for dropped batches before using the trace to compute throughput."""
+    units = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
+    if units.shape[1] != 4 or units[:, 3].sum() != expected_units:
+        raise RuntimeError("incomplete unit trace, cannot measure throughput")
+    units[:, :2] /= 1e6
+    return units
+
+
 def trial(options, raw, scenario, condition, seconds):
     paths = {name: raw / name for name in ("frames.csv", "units.csv", "sensors.csv", "inference.log")}
     for path in paths.values():
@@ -175,8 +184,7 @@ def trial(options, raw, scenario, condition, seconds):
         begin = frames[0, 0] + (LOADING + WARMUP) * 1e3
     else:
         if result["units"]:
-            units = np.loadtxt(paths["units.csv"], delimiter=",", skiprows=1, ndmin=2)
-            units[:, :2] /= 1e6
+            units = read_units(paths["units.csv"], result["units"])
             begin = units[0, 0] + WARMUP * 1e3
         else:  # the policy never found room: a result, not a failure
             begin = finished - (seconds + .5) * 1e3
