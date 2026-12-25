@@ -116,12 +116,11 @@ TEST("policies are deterministic in simulation") {
 TEST("token bucket honours its share") {
     auto c = named("bucket");
     c.duty = .25;
-    const double alone = simulate(c, steady(.01)).inference_share;
-    CHECK(alone > .23 && alone <= .255);
-    // The share is wall time with a unit outstanding. Waiting behind a frame is
-    // charged too, so under load it is a ceiling on useful GPU time, not a promise.
-    const double loaded = simulate(c, steady(8)).inference_share;
-    CHECK(loaded > 0 && loaded <= alone);
+    // Waiting behind a frame must not be charged, or a loaded GPU would shrink the share.
+    for (const double render : {.01, 2., 8.}) {
+        const double share = simulate(c, steady(render)).inference_share;
+        CHECK(share > .2 && share <= .26);
+    }
 }
 
 TEST("unit cost keeps kinds apart when they run together") {
@@ -151,6 +150,7 @@ TEST("gap policies leave a capped foreground almost untouched") {
 
 TEST("hybrid progresses without gaps, deadline does not") {
     auto load = steady(12);
+    load.assumed_unit_ms = .4;  // backends calibrate before they are scheduled
     load.fps_limit = 0;
     const auto hybrid = simulate(named("hybrid"), load);
     CHECK(hybrid.inference_share > .012);
@@ -203,6 +203,12 @@ TEST("a paused foreground frees the GPU") {
     load.pause_from = 1;
     load.pause_until = 4;
     CHECK(simulate(named("hybrid"), load).inference_share > simulate(named("hybrid"), steady(8)).inference_share + .15);
+}
+
+TEST("hybrid recovers from a cost estimate taken under contention") {
+    auto load = steady(12);
+    load.assumed_unit_ms = 13;  // calibrated while queued behind frames
+    CHECK(simulate(named("hybrid"), load).inference_share > .8 * simulate(named("hybrid"), steady(12)).inference_share);
 }
 
 TEST("units larger than any gap still run at the minimum share") {

@@ -96,13 +96,17 @@ public:
         host_[0] = tokenizer_.bos() >= 0 ? tokenizer_.bos() : 0;
         host_[1] = 0;
         FS_CUDA(cudaMemcpyAsync(ints_, host_, 2 * sizeof(int), cudaMemcpyHostToDevice, stream_));
-        for (int round = 0; round < 6; ++round)
-            for (int kind = 0; kind < kinds(); ++kind) {
+        // The foreground may already be running. The fastest of several rounds is the
+        // one least affected by waiting for it.
+        std::vector<double> fastest(graphs_.size(), 1e18);
+        for (int round = 0; round < 16; ++round)
+            for (size_t kind = 0; kind < graphs_.size(); ++kind) {
                 const Nanos begin = clock_ns();
-                FS_CUDA(cudaGraphLaunch(graphs_[static_cast<size_t>(kind)], stream_));
+                FS_CUDA(cudaGraphLaunch(graphs_[kind], stream_));
                 FS_CUDA(cudaStreamSynchronize(stream_));
-                if (round) cost.add(kind, 1, static_cast<double>(clock_ns() - begin));  // round 0 warms up
+                fastest[kind] = std::min(fastest[kind], static_cast<double>(clock_ns() - begin));
             }
+        for (size_t kind = 0; kind < fastest.size(); ++kind) cost.add(static_cast<int>(kind), 1, fastest[kind]);
     }
 
     void begin(const std::string& prompt, int max_tokens, bool chat) override {

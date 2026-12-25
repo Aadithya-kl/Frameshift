@@ -68,7 +68,9 @@ RunMetrics Runtime::run(std::unique_ptr<Policy> policy, const RunLimits& limits,
         backend_.run(units);
         const Nanos end = clock_ns();
         policy->completed(begin, end, units);
-        cost_.add(kind, units, static_cast<double>(end - begin));
+        const ForegroundState after = monitor_.sample_now();
+        const bool contended = foreground.active || after.active || after.frame_start >= begin;
+        cost_.add(kind, units, static_cast<double>(end - begin), contended);
         busy += end - begin;
         m.units += units;
         if (limits.record_units && records_.size() < (1u << 22)) records_.push_back({begin, end, kind, units});

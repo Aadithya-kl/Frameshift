@@ -4,6 +4,8 @@
 #include <random>
 #include <stdexcept>
 
+#include "frameshift/unit_cost.hpp"
+
 namespace frameshift {
 
 SimulationResult simulate(const PolicyConfig& policy_config, const SimulationConfig& c) {
@@ -17,7 +19,8 @@ SimulationResult simulate(const PolicyConfig& policy_config, const SimulationCon
 
     SimulationResult result;
     FrameTracker tracker;
-    Rolling durations(64);
+    UnitCost cost(1);
+    if (c.assumed_unit_ms > 0) cost.add(0, 1, c.assumed_unit_ms * 1e6);
     size_t frame = 0;
     std::uint64_t submitted = 0;
     Nanos now = 1'000'000;
@@ -54,23 +57,24 @@ SimulationResult simulate(const PolicyConfig& policy_config, const SimulationCon
     while (now < stop) {
         advance(now, 0);
         if (c.telemetry) tracker.update(now, submitted, submitted - (rendering ? 1 : 0));
-        Observation seen{now, tracker.state(), durations.empty() ? 0 : durations.quantile(.9), 1 << 20};
+        Observation seen{now, tracker.state(), cost.estimate(0), 1 << 20};
         const Decision decision = policy->decide(seen);
         if (!decision.units) {
             now += std::max<Nanos>(decision.wait, to_ns(c.poll_delay_ms));
             continue;
         }
         const Nanos begin = now;
+        const bool was_rendering = rendering;
         Nanos cursor = rendering ? frame_end : now;  // queue behind a frame that is already running
         for (int i = 0; i < decision.units; ++i) {
             const double noise = std::uniform_real_distribution<>(-c.unit_jitter, c.unit_jitter)(random);
             const Nanos length = to_ns(c.unit_ms * (1 + noise));
             busy += static_cast<double>(length);
-            durations.add(static_cast<double>(length));
             cursor += length;
         }
         advance(cursor, cursor);
         now = cursor;
+        cost.add(0, decision.units, static_cast<double>(now - begin), was_rendering || rendering || last_start >= begin);
         result.units += decision.units;
         policy->completed(begin, now, decision.units);
         result.longest_stall_ms = std::max(result.longest_stall_ms, static_cast<double>(now - last_unit) / 1e6);
