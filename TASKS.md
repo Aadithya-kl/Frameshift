@@ -15,4 +15,4 @@
 | B2 | Forecast comparison | VERIFIED | B1 | chronological evaluation | `benchmarks/predictors.py` | |
 | B3 | Unmodified third-party application | VERIFIED | B1 | Edge WebGL page | `benchmarks/results/browser.csv` | commercial games |
 | R1 | Report | VERIFIED | B1, B2 | every number traceable | `docs/research/report.md` | |
-| V1 | Release check | BACKLOG | all | review, CI, clean build | | |
+| V1 | Release check | VERIFIED | all | review, CI, clean build | clean clone built and tested on the development machine, package demo run | publishing a release is the owner's decision |
