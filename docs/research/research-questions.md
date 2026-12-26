@@ -5,7 +5,7 @@
 > three ways: the outcome is p99 *render completion time*, because a frame limiter hides
 > contention from intervals; adaptive policies are compared with the interpolated static
 > frontier; and the practical threshold is 0.3 ms rather than 1 ms or 10%. Condition 8 and
-> held-out applications were not tested.
+> held-out applications were not tested. Outcomes are in section 6 of the [report](report.md).
 
 Every hypothesis below is an **unverified hypothesis**. Numerical thresholds are **engineering assumptions** and must be frozen, with the analysis code, before confirmatory trials.
 

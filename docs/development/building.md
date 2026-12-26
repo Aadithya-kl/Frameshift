@@ -27,6 +27,16 @@ The hardware-independent core also builds on Linux:
 cmake -S . -B build -DFRAMESHIFT_CUDA=OFF && cmake --build build && ctest --test-dir build
 ```
 
+## Package
+
+```powershell
+cpack --config "$env:USERPROFILE\fs-build\gpu\CPackConfig.cmake" -B "$env:USERPROFILE\fs-build"
+```
+
+This writes a ZIP with the programs, the documentation and the licences of everything
+linked into them. It contains no model. The programs need the Microsoft Visual C++
+Redistributable.
+
 ## Model file
 
 FrameShift reads tinyinfer's `.tinf` format. To convert TinyLlama-1.1B-Chat (Apache-2.0),

@@ -46,6 +46,16 @@ def serve(results):
     return server
 
 
+def gpu_process(profile):
+    """The process that does Edge's GPU work, found by its private profile so that other Edge windows are left out."""
+    query = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { $_.CommandLine -like '*--type=gpu-process*' "
+             f"-and $_.CommandLine -like '*{pathlib.Path(profile).name}*' }} | ForEach-Object ProcessId")
+    found = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, check=True, timeout=30).stdout.split()
+    if len(found) != 1:
+        raise RuntimeError(f"expected one Edge GPU process, found {len(found)}")
+    return found[0]
+
+
 def trial(options, server, results, condition):
     total = LOADING + options.seconds
     url = f"http://127.0.0.1:{server.server_port}/?seconds={total}&steps={options.steps}"
@@ -57,9 +67,10 @@ def trial(options, server, results, condition):
         report = {}
         try:
             time.sleep(3)
+            target = gpu_process(profile)  # also without inference, so that every condition starts alike
             begin = time.time() * 1e3 + 5e3
             if CONDITIONS[condition] is not None:
-                inference = subprocess.Popen([options.bin / "frameshift.exe", "run", "--model", options.model, "--process", "msedge.exe",
+                inference = subprocess.Popen([options.bin / "frameshift.exe", "run", "--model", options.model, "--pid", target,
                                               "--loop", "true", "--json", "true", "--seconds", str(options.seconds + 2),
                                               "--target-fps", str(options.target_fps), *CONDITIONS[condition]],
                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -104,8 +115,6 @@ def main():
     parser.add_argument("--blocks", type=int, default=5)
     parser.add_argument("--conditions", nargs="*", default=list(CONDITIONS), choices=CONDITIONS)
     options = parser.parse_args()
-    if "msedge.exe" in subprocess.run(["tasklist"], capture_output=True, text=True, check=True).stdout:
-        parser.error("Edge is already running, so its processes could be mistaken for the test's: close it first")
     results = queue.Queue()
     server = serve(results)
     shuffler = random.Random(1)

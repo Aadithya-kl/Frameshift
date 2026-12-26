@@ -1,7 +1,11 @@
 # Start the scheduler, the demo and the dashboard together. Closing the demo ends all three.
-param([Parameter(Mandatory)][string]$Model, [string]$Bin = "$env:USERPROFILE\fs-build\gpu\bin", [string]$Policy = 'hybrid',
+param([Parameter(Mandatory)][string]$Model, [string]$Bin, [string]$Policy = 'hybrid',
       [double]$TargetFps = 60, [switch]$NoDashboard)
 $ErrorActionPreference = 'Stop'
+if (-not $Bin) {  # beside this script in a release, otherwise the build directory
+    $Bin = "$PSScriptRoot\bin"
+    if (-not (Test-Path $Bin)) { $Bin = "$env:USERPROFILE\fs-build\gpu\bin" }
+}
 $Model = (Resolve-Path $Model).Path
 foreach ($name in 'frameshift', 'fs_demo', 'fs_dashboard') {
     if (-not (Test-Path "$Bin\$name.exe")) { throw "$Bin\$name.exe is missing. Run scripts\build.ps1 first." }

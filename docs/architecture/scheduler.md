@@ -14,9 +14,18 @@ real system.
 | `pid` | Bucket whose share holds the p95 GPU span at 85% of the frame period. |
 | `predictive` | Bucket whose share is the part of the period the next frame is forecast to leave. |
 | `deadline` | Run only while no frame is in flight, and only what should finish before the next is due. |
-| `hybrid` | `deadline`, plus a guard time that grows after collisions, plus a guaranteed `min-share`. |
+| `hybrid` | `deadline`, plus a guaranteed `min-share`. |
 
 `fixed` and `bucket` are static: they ignore the foreground and serve as baselines.
+
+## Choosing one
+
+Measured on one laptop ([results](../benchmarks/results.md)): `deadline` was the only policy
+to beat a tuned static throttle in every scenario with a frame limit, but it runs nothing
+when the foreground leaves no gaps. `hybrid` always gets a small share and is the default for
+that reason; near the deadline and under changing load its minimum share cancels the
+advantage. `reactive`, `pid` and `predictive` did no better than static in the
+planned comparison and are kept for reference.
 
 ## Gap scheduling
 
@@ -30,6 +39,13 @@ The period is the 10th percentile of the last 32 start-to-start times. A low qua
 used because expecting a frame too early wastes a little idle time, while expecting it too
 late delays the frame. If no frame arrives for half a period past the due time, the
 application is taken to be paused and units run one at a time.
+
+Until 2026-12-26 `hybrid` also widened its guard by 0.25 ms whenever a frame began before
+its last unit had ended, and narrowed it by 0.005 ms otherwise. That settles only if fewer
+than 2% of frames collide. Frame limiters jitter, and `deadline` overlaps 6 to 22% of
+frames, mostly by a little. The guard therefore grew to half a period and stayed there, and
+inference beside a changing load fell to about a third within 20 seconds. Tests now cover
+this, and the guard is a constant.
 
 ## Cost estimates
 

@@ -205,34 +205,22 @@ protected:
     double margin_;
 };
 
-// Gap plus the two things it lacks: a guard time that learns from collisions,
-// and a minimum share so that a foreground without gaps cannot starve inference.
+// Gap plus a minimum share, so that a foreground without gaps cannot starve inference.
 class Hybrid final : public Gap {
 public:
     explicit Hybrid(const PolicyConfig& c) : Gap(c), reserve_(c.min_share, c.burst_ms * 1e6) {}
 
     Decision decide(const Observation& seen) override {
         if (seen.units_available <= 0) return {0, poll, "queue empty"};
-        const ForegroundState& f = seen.foreground;
-        if (begin_ && f.valid && f.frame_start != judged_ && f.frame_start) {
-            // A frame that began while a unit was running had to wait for it.
-            const bool collided = f.frame_start >= begin_ && f.frame_start <= end_ + 100'000;
-            const double limit = .5 * std::max(f.period_ns, 1e6);
-            margin_ = collided ? std::min(limit, margin_ + .25e6)
-                               : std::max(config_.margin_ms * 1e6, margin_ - .005e6);
-            judged_ = f.frame_start;
-        }
         unit_ns_ = seen.unit_ns;
         reserve_.hold(seen.unit_ns);
         const double credit = reserve_.credit(seen.now);
-        Decision d = Gap::decide(seen);
+        const Decision d = Gap::decide(seen);
         if (!d.units && credit >= std::max(seen.unit_ns, 1.0)) return {1, 0, "minimum share"};
         return d;
     }
     // Gap work also counts towards the minimum share.
     void completed(Nanos begin, Nanos end, int units) override {
-        begin_ = begin;
-        end_ = end;
         reserve_.spend(std::min(charge(begin, end, units, unit_ns_), std::max(0.0, reserve_.credit(end))));
     }
     double share() const override { return config_.min_share; }
@@ -240,7 +228,6 @@ public:
 private:
     Bucket reserve_;
     double unit_ns_ = 0;
-    Nanos begin_ = 0, end_ = 0, judged_ = 0;
 };
 
 }  // namespace

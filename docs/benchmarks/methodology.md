@@ -40,9 +40,9 @@ reaches about 100 FPS there on its own).
 
 The runner refuses to start from a modified source tree. It records the revision and
 SHA-256 of both programs and the model, and will not add trials to results made with
-others. A policy that never finds
-room for a unit counts as zero throughput, not as a failure. Failed trials are reported and can be repeated; they are never replaced by
-older data.
+others. A policy that never finds room for a unit counts as zero throughput, not as a
+failure. Failed trials are reported and can be repeated; they are never replaced by older
+data.
 
 ## Metrics
 
@@ -76,6 +76,24 @@ For `uncapped` and `queued`, mean FPS is the primary metric.
    1% of mean FPS for `uncapped` and `queued`). Anything smaller is reported as no practical
    difference. The other policies are exploratory.
 
+## Second experiment
+
+Planned on 2026-12-26 after the first experiment and before any trial of the second.
+
+- **Why:** a 20-minute run showed that `hybrid` slowed down after its first seconds, which
+  the 10 s trials mostly missed. Its learned guard time was removed
+  ([details](../architecture/scheduler.md#gap-scheduling)).
+- **Questions:** does the corrected `hybrid` beat the static frontier, and does the
+  advantage of `deadline` repeat over longer trials?
+- **Setup:** as before, with 30 s windows, five blocks, the four scenarios with a frame
+  limit, and these conditions: all static settings, `deadline`, `hybrid` and
+  `unrestricted_idle_priority`.
+- **Analysis:** the same script, comparisons and 0.3 ms threshold. Candidates are `deadline`
+  and `hybrid`. Missed frames under changing load are now a planned secondary outcome,
+  judged by whether the interval excludes zero.
+- **Limit:** the correction was designed on the `dynamic60` scene, so for `hybrid` that
+  scenario is not independent evidence.
+
 ## Known limits
 
 - The window starts at the first unit, so a policy that waits long for its first unit
@@ -93,10 +111,17 @@ For `uncapped` and `queued`, mean FPS is the primary metric.
 
 ## Changes after the run started
 
-1. **Pooled frames (added while the first block was running, before any comparison was
-   computed; only progress lines of single trials had been seen).** Step 1 says any point on the static frontier can be reached by alternating
-   between two settings. That is true of mean FPS but not of p99: half the time at 10 ms
-   and half at 20 ms gives a p99 of 20 ms, not 15. The planned comparison is still
-   reported. It is joined by one that pools the actual frames of two static settings in
-   the proportion that gives equal throughput, both for the best pair in each block and
-   for the pair chosen on the other blocks. An independent review found the mistake.
+1. **Pooled frames.** Added while the first block was running, before any comparison was
+   computed; only progress lines of single trials had been seen. Step 1 says any point on
+   the static frontier can be reached by alternating between two settings. That is true of
+   mean FPS but not of p99: half the time at 10 ms and half at 20 ms gives a p99 of 20 ms,
+   not 15. The planned comparison is still reported. It is joined by one that pools the
+   actual frames of two static settings in the proportion that gives equal throughput, both
+   for the best pair in each block and for the pair chosen on the other blocks. An
+   independent review found the mistake.
+2. **Exploratory tables.** Added after the results were seen: missed frames at equal
+   throughput, and `deadline` against idle GPU priority. They are labelled as exploratory.
+3. **Failed trials.** All 12 trials of `unrestricted_idle_priority` in `uncapped` and
+   `queued` failed because loading took longer than the trial allowed. They are missing
+   from the tables and were not repeated with other settings. This condition is not part of
+   the static frontier.

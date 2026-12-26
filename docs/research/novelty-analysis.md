@@ -68,5 +68,6 @@ Acceptable only after H1 is supported on held-out applications: a statement of t
 ## Required before publication
 
 1. Read the full LEGO and GPUSched papers.
-2. Test the CIG private-queue and process-priority baselines.
+2. Test the CIG private-queue baseline. Idle process priority has been measured; see the
+   [results](../benchmarks/results.md).
 3. Repeat this search and record the date.

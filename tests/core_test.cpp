@@ -310,26 +310,19 @@ TEST("a cost estimate that is too low recovers under constant contention") {
     CHECK(cost.estimate(0) == 150);
 }
 
-TEST("hybrid keeps a wider guard after collisions") {
-    // Frames start every 10 ms. Each time the policy runs a unit in the gap, a
-    // colliding frame arrives early; the gap must then be left sooner.
+TEST("collisions do not close the gaps for hybrid") {
+    // Frame limiters jitter, so work placed in gaps often overlaps the next frame a
+    // little. A guard time that grew with every overlap once cost most of the throughput.
     auto p = make_policy(named("hybrid"));
-    const auto still_runs_at = [&](Nanos frame, double before_due_ms) {
-        ForegroundState f;
-        f.valid = true;
-        f.frame_start = frame;
-        f.period_ns = 10.0 * ms;
-        return p->decide({frame + 10 * ms - static_cast<Nanos>(before_due_ms * 1e6), f, .4e6, 1}).units == 1;
-    };
-    p->completed(1, 2, 1);
-    CHECK(still_runs_at(1000 * ms, 1.0));
-    for (int i = 1; i <= 8; ++i) {
-        const Nanos frame = (1000 + 10 * i) * ms;
-        p->completed(frame - 200'000, frame + 200'000, 1);  // was running when the frame began
-        still_runs_at(frame, 5);
+    ForegroundState f;
+    f.valid = true;
+    f.period_ns = 10.0 * ms;
+    for (int i = 0; i < 200; ++i) {
+        f.frame_start = (1000 + 10 * i) * ms;
+        const Decision d = p->decide({f.frame_start + 9 * ms, f, .4e6, 1});
+        CHECK(d.units == 1 && std::string(d.reason) == "gap");
+        p->completed(f.frame_start + 9 * ms, f.frame_start + 10 * ms + 100'000, 1);
     }
-    CHECK(!still_runs_at(1080 * ms, 1.0));
-    CHECK(still_runs_at(1080 * ms, 4.0));
 }
 
 TEST("feedback policies claim the GPU when nothing needs protecting") {

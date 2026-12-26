@@ -1,0 +1,171 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 610.62, 95.00 W",
+  "windows": 26300,
+  "revision": "1201710488f0c4d042de962df63fb8d92a19c2fd",
+  "uncommitted_changes": false,
+  "sha256": {
+    "fs_scene.exe": "2df9b4314cc8bb31cadacb59274af0bfed25cd6c9574dd726d36780bbe3a2a05",
+    "frameshift.exe": "511ea567f9c5c9a3377e468ce98711e1921542f5f089ea387e8dffd084dc67a9",
+    "model": "5196daa7ecd14fbbca4df7197c876f55287a8a7188a607dd0b45fb49137b08c7"
+  },
+  "model": "tinyllama-q4.tinf",
+  "seconds": 10,
+  "warmup": 1.5,
+  "blocks": 6,
+  "seed": 20261225,
+  "targets": {
+    "medium60": 60,
+    "tight60": 60,
+    "dynamic60": 60,
+    "fast120": 120,
+    "uncapped": 90,
+    "queued": 90
+  },
+  "scenarios": {
+    "medium60": [
+      "--steps",
+      "600",
+      "--target-fps",
+      "60"
+    ],
+    "tight60": [
+      "--steps",
+      "2300",
+      "--target-fps",
+      "60"
+    ],
+    "dynamic60": [
+      "--steps",
+      "2300",
+      "--target-fps",
+      "60",
+      "--scenario",
+      "dynamic"
+    ],
+    "fast120": [
+      "--steps",
+      "900",
+      "--target-fps",
+      "120"
+    ],
+    "uncapped": [
+      "--steps",
+      "1500",
+      "--target-fps",
+      "0"
+    ],
+    "queued": [
+      "--steps",
+      "1500",
+      "--target-fps",
+      "0",
+      "--in-flight",
+      "2"
+    ]
+  },
+  "conditions": {
+    "graphics_only": null,
+    "unrestricted": [
+      "--policy",
+      "unrestricted"
+    ],
+    "unrestricted_whole_token": [
+      "--policy",
+      "unrestricted",
+      "--layers-per-unit",
+      "22"
+    ],
+    "unrestricted_idle_priority": [
+      "--policy",
+      "unrestricted",
+      "--gpu-priority",
+      "idle"
+    ],
+    "bucket_0.05": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.05"
+    ],
+    "bucket_0.1": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.1"
+    ],
+    "bucket_0.2": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.2"
+    ],
+    "bucket_0.35": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.35"
+    ],
+    "bucket_0.5": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.5"
+    ],
+    "bucket_0.75": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.75"
+    ],
+    "fixed_1ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "1"
+    ],
+    "fixed_2ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "2"
+    ],
+    "fixed_4ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "4"
+    ],
+    "fixed_8ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "8"
+    ],
+    "reactive": [
+      "--policy",
+      "reactive"
+    ],
+    "pid": [
+      "--policy",
+      "pid"
+    ],
+    "predictive": [
+      "--policy",
+      "predictive"
+    ],
+    "deadline": [
+      "--policy",
+      "deadline"
+    ],
+    "hybrid": [
+      "--policy",
+      "hybrid"
+    ],
+    "hybrid_whole_token": [
+      "--policy",
+      "hybrid",
+      "--layers-per-unit",
+      "22"
+    ]
+  }
+}
