@@ -78,7 +78,10 @@ For `uncapped` and `queued`, mean FPS is the primary metric.
 
 ## Second experiment
 
-Planned on 2026-12-26 after the first experiment and before any trial of the second.
+Planned on 2026-12-26 after the first experiment and before any trial of the second. It was
+carried out as planned: 300 trials, none failed. It was interrupted after 30 trials and
+resumed the next night with the same binaries.
+[Results](results.md#second-experiment).
 
 - **Why:** a 20-minute run showed that `hybrid` slowed down after its first seconds, which
   the 10 s trials mostly missed. Its learned guard time was removed
@@ -106,8 +109,9 @@ Planned on 2026-12-26 after the first experiment and before any trial of the sec
   about 1980 MHz with inference. Light frames can therefore be *faster* with inference
   than without. `graphics_only` is not a like-for-like baseline there, and no slowdown
   against it is claimed for `medium60`. Fixing the clocks needs administrator rights.
-- Six blocks give wide intervals. Tail values within a trial come from 600 to 1200
-  frames, so p99 rests on 6 to 12 of them.
+- Five or six blocks give wide intervals. Tail values within a trial come from 600 to 1200
+  frames in the first experiment, so p99 rests on 6 to 12 of them; three times as many in
+  the second.
 
 ## Changes after the run started
 

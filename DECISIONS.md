@@ -13,6 +13,6 @@
 | 9 | Drop cost samples taken under contention | They measure waiting. Keeping them stopped inference altogether. | A real slowdown is noticed after 32 contended units. |
 | 10 | Viewers use shared memory, not a socket | No open port, and a viewer crash cannot stall the scheduler. | Same machine and user only. |
 | 11 | Python talks to a child process | No binding to build, and a crash in the driver cannot take Python down. | One process per model. |
-| 12 | Keep `hybrid` as the default although `deadline` measured better | `deadline` runs nothing beside an application that fills the GPU. | Less smoothness near the deadline; see the roadmap. |
+| 12 | Keep `hybrid` as the default although `deadline` misses fewer frames | `deadline` runs nothing beside an application that fills the GPU. | More missed frames under changing load; see the roadmap. |
 | 13 | No learned guard time in `hybrid` | It ratcheted up to half a frame period and cost most of the throughput in long runs. | A constant margin cannot adapt to unusual jitter. |
 | 14 | MIT licence | Matches tinyinfer, Dear ImGui and ImPlot. | No patent grant, unlike Apache-2.0. |

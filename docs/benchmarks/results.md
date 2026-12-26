@@ -1,36 +1,90 @@
 # Benchmark results
 
-Measured on 2026-12-26 at revision `1201710`, following [the methodology](methodology.md):
-six blocks of 120 trials on one RTX 3050 6 GB Laptop GPU (driver 610.62, Windows build
-26300) with TinyLlama-1.1B-Chat at 4 bits and a synthetic Direct3D 11 renderer. The
-[trials](../../benchmarks/results/trials.csv), the
-[settings and file hashes](../../benchmarks/results/metadata.json) and the
-[full tables](../../benchmarks/results/tables.md) are in the repository.
+Two experiments on one RTX 3050 6 GB Laptop GPU (driver 610.62, Windows build 26300) with
+TinyLlama-1.1B-Chat at 4 bits and a synthetic Direct3D 11 renderer, following
+[the methodology](methodology.md):
+
+| | Revision | Trials | Window | Scenarios | Data |
+|---|---|---|---|---|---|
+| First, 2026-12-26 | `1201710` | 720 (708 valid), 6 blocks | 10 s | all six | [trials](../../benchmarks/results/trials.csv), [settings](../../benchmarks/results/metadata.json), [tables](../../benchmarks/results/tables.md) |
+| Second, 2026-12-26 and 27 | `a47a204` | 300 (all valid), 5 blocks | 30 s | the four with a frame limit | [trials](../../benchmarks/results/second/trials.csv), [settings](../../benchmarks/results/second/metadata.json), [tables](../../benchmarks/results/second/tables.md) |
 
 ## Answer
 
-**With a frame limit, one adaptive policy beats a tuned static throttle. Without one, none
-does.** At the same inference throughput, `deadline` lowered the p99 frame response time by
-0.4 to 0.9 ms in all four limited scenarios. When the foreground kept the GPU full, no
-policy did better than a static throttle.
+**With a frame limit, scheduling into the gaps beats a tuned static throttle. Without one,
+no policy does.** At the same inference throughput, `deadline` lowered the p99 frame
+response time by 0.4 to 0.9 ms in all four limited scenarios, in both experiments. When the
+foreground kept the GPU full, no policy did better than a static throttle.
 
-The gain is modest in milliseconds. It exceeds the 0.3 ms threshold fixed before the run,
+The gain is modest in milliseconds. It exceeds the 0.3 ms threshold fixed before the runs,
 but not the 1 ms of the original, wider [research plan](../research/research-questions.md).
+It shows most in missed frames under changing load: 3.7% with `deadline` against 26.7% for
+a static throttle of nearly equal speed.
 
-Two findings temper this. The default policy, `hybrid`, passes in only two of the four
-limited scenarios in the planned comparison. And Windows' own
-[idle GPU priority](#windows-idle-gpu-priority), a single call, also beats the static
-throttle in two of them.
+Two findings temper this. The default policy, `hybrid`, passed in only two of the four
+limited scenarios at first; corrected, it passed in all four, but misses more frames than
+`deadline`. And Windows' own [idle GPU priority](#windows-idle-gpu-priority), a single call,
+also beats the static throttle in most of them.
+
+## Second experiment
+
+It was planned after the first, to test the corrected `hybrid` and to repeat the result for
+`deadline` over longer trials. Advantage in p99 response at equal throughput; positive
+favours the policy, bold passes the test:
+
+| Scenario | `deadline` | `hybrid`, corrected | `deadline`, first experiment |
+|---|---|---|---|
+| Light load, 60 FPS | **+0.80 ± 0.17 ms** | **+0.80 ± 0.18 ms** | **+0.86 ± 0.07 ms** |
+| Near the deadline, 60 FPS | **+0.47 ± 0.18 ms** | **+0.34 ± 0.27 ms** | **+0.44 ± 0.14 ms** |
+| Changing load, 60 FPS | **+0.64 ± 0.13 ms** | **+0.48 ± 0.05 ms** | **+0.57 ± 0.12 ms** |
+| 120 FPS | **+0.73 ± 0.05 ms** | **+0.73 ± 0.04 ms** | **+0.67 ± 0.07 ms** |
+
+Choosing the static mix on held-out blocks, or pooling frames, changes no reading.
+
+![Frame response against inference throughput in the second experiment](../images/tradeoff-second.png)
+
+*Blue points are static settings. A policy is better than static when it lies below them.
+Bars are 95% intervals over five blocks.*
+
+Missed frames under changing load, this time a planned secondary outcome:
+
+| | Missed frames | p99 response | Steps/s | Saved against static at equal throughput |
+|---|---|---|---|---|
+| Graphics only | 0.4% | 16.51 ms | 0 | |
+| `deadline` | 3.7% | 16.89 ms | 84.1 | **21.9 ± 1.3 points** |
+| `hybrid`, corrected | 14.4% | 17.05 ms | 84.5 | **11.4 ± 2.4 points** |
+| Windows idle GPU priority | 24.3% | 17.02 ms | 85.5 | 1.7 ± 4.4 points |
+| Static, 75% share | 26.7% | 17.56 ms | 82.9 | |
+| Unrestricted | 26.9% | 17.58 ms | 88.2 | |
+
+- **`deadline` repeated.** Its advantages lie close to those of the first experiment, and
+  the saving in missed frames, found by looking at the first data, held up.
+- **The corrected `hybrid` keeps its speed.** Under changing load its rate stayed within 1%
+  over the three thirds of each trial. Its passes are weakest near the deadline, where two
+  of five blocks gained less than 0.2 ms.
+- **Its minimum share still has a price.** Under changing load it missed 10.7 ± 3.0
+  points more frames than `deadline` and got no more work done. It is insurance for
+  applications that leave no gaps, not an improvement where gaps exist.
+- **Not fully independent for `hybrid`.** The correction was designed on the changing-load
+  scene. The other three scenarios are the cleaner test.
+
+A separate 20-minute run of the corrected `hybrid` beside the changing load, with the
+dashboard open, averaged 74.2 tokens/s; the old version reached about 20 to 24. Between
+minutes 2 and 20 process memory grew by 2.6 MiB, to 974 MiB, while handles and video memory
+stayed flat. The tracker told apart about 46 of the 60 frames per second, because frames
+merge in the heavy phases ([telemetry limits](../architecture/telemetry.md#limits)).
+
+The generated tables call the missed-frame comparison exploratory, which it was in the
+first experiment.
+
+The rest of this page describes the first experiment, unless it says otherwise. Its
+`hybrid` is the **old version**, whose learned guard time made it lose speed after its first
+seconds ([details](../architecture/scheduler.md#gap-scheduling)).
 
 ![Frame response against inference throughput for static and adaptive settings](../images/tradeoff.png)
 
-*Blue points are static settings. A policy is better than static when it lies below them
-(above them in the bottom row). Bars are 95% intervals over six blocks.*
-
-> **`hybrid` has changed since.** These trials used a version whose learned guard time made
-> it lose speed after its first seconds. It has been corrected, and a
-> [second experiment](methodology.md#second-experiment) with longer trials is planned. The
-> `hybrid` numbers on this page describe the old version. `deadline` is unaffected.
+*First experiment. In the bottom row, higher is better. Bars are 95% intervals over six
+blocks.*
 
 ## Planned comparison
 
@@ -55,9 +109,8 @@ changes no reading for either.
   runs, not *when*. In this comparison they were never better than static, and with little
   headroom or changing load they were often worse. `predictive` used its default forecast,
   an EWMA, which is not the best one for changing load (see below).
-- **`hybrid` is not a free upgrade.** Its guaranteed minimum share makes progress when there
-  are no gaps, but also puts work on top of frames. It gains nothing near the deadline or
-  under changing load.
+- **The old `hybrid` was not a free upgrade.** It gained nothing near the deadline or under
+  changing load.
 
 ### Pooled frames
 
@@ -84,25 +137,27 @@ frames past their deadline:
 | Unrestricted | 27.0% | 17.63 ms | 87.0 |
 
 Against the best static mix at equal throughput, `deadline` saves 19.8 ± 2.3 percentage
-points. This comparison was chosen after seeing the data, so it needs an independent
-repeat. The average frame rate hides all of it: every row is within 0.5 FPS of 60.
+points. This comparison was chosen after seeing the data;
+[the second experiment](#second-experiment) repeated it as planned. The average frame rate hides all of it: every row is within 0.5 FPS of 60.
 
 ## Windows' idle GPU priority
 
 Setting FrameShift's GPU priority to idle takes one call and no scheduler, so it is the
 simplest rival. Compared with the static frontier as if it were a policy (exploratory):
 
-| Scenario | Idle priority | `deadline` |
-|---|---|---|
-| Light load, 60 FPS | **+0.53 ± 0.03 ms** | **+0.86 ± 0.07 ms** |
-| Near the deadline, 60 FPS | -0.00 ± 0.16 ms | **+0.44 ± 0.14 ms** |
-| Changing load, 60 FPS | **+0.52 ± 0.09 ms** | **+0.57 ± 0.12 ms** |
-| 120 FPS | -0.47 ± 2.15 ms | **+0.67 ± 0.07 ms** |
+| Scenario | Idle priority, first | Idle priority, second | `deadline`, second |
+|---|---|---|---|
+| Light load, 60 FPS | **+0.53 ± 0.03 ms** | **+0.47 ± 0.10 ms** (4 blocks) | **+0.80 ± 0.17 ms** |
+| Near the deadline, 60 FPS | -0.00 ± 0.16 ms | -0.01 ± 0.07 ms | **+0.47 ± 0.18 ms** |
+| Changing load, 60 FPS | **+0.52 ± 0.09 ms** | **+0.52 ± 0.19 ms** | **+0.64 ± 0.13 ms** |
+| 120 FPS | -0.47 ± 2.15 ms | **+0.35 ± 0.09 ms** | **+0.73 ± 0.05 ms** |
 
 So a scheduler is not the only way to beat a throttle. What `deadline` adds is the gain near
-the deadline, far fewer missed frames under changing load, and steadiness: at 120 FPS idle
-priority was ahead in five blocks and 4.6 ms behind in the sixth, where it missed 26% of
-frames. Side by side, without matching throughput:
+the deadline and far fewer missed frames under changing load. In the first experiment idle
+priority was also 4.6 ms behind in one of six blocks at 120 FPS, where it missed 26% of
+frames; none of the five later blocks repeated that. In the light scenario one block of the
+second experiment is left out, because idle priority was faster there than any static
+setting. Side by side in the first experiment, without matching throughput:
 
 | Scenario | `deadline` steps/s, p99 | Idle priority steps/s, p99 |
 |---|---|---|
@@ -193,7 +248,7 @@ repeat the table, add `--steps 3000 --target-fps 120`.
   `deadline` therefore looks *faster* than graphics alone (4.27 against 4.73 ms). That is
   the clock, not the scheduler. The static settings it is compared with ran at the higher
   clock too.
-- 36 comparisons were made. The advantages of `deadline` are many times their
+- 36 comparisons were made in the first experiment. The advantages of `deadline` are many times their
   uncertainty; results near zero deserve less trust.
 - `hybrid_whole_token` often submitted its last unit seconds before the window ended, so
   its throughput rests on few units. The affected trials are listed in the full tables.

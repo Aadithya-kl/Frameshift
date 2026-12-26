@@ -11,26 +11,28 @@ from outside do better than a throttle that was *tuned well*?
 
 ## What we found
 
-720 randomised trials (708 valid) on one RTX 3050 laptop, every policy compared with the best static
-setting **at the same inference throughput**:
+Two randomised experiments, 1020 trials (1008 valid) on one RTX 3050 laptop, every policy
+compared with the best static setting **at the same inference throughput**:
 
 - **With a frame limit: yes.** Running only in the gaps (`deadline`) cut the p99 frame
-  response time by 0.4 to 0.9 ms in all four scenarios. Under changing load it missed 5.8% of
-  frames where a static throttle of equal throughput missed 26.8%.
+  response time by 0.4 to 0.9 ms in all four scenarios, in both experiments. Under changing
+  load it missed 3.7% of frames, against 26.7% for a throttle of nearly equal speed.
 - **Without a frame limit: no.** If the application fills the GPU there are no gaps, and no
   policy beat a plain throttle.
-- **The safe default was weaker.** `hybrid` always leaves inference a small share. It won in
-  only two of the four scenarios. A defect behind part of this has since been fixed, and
-  the new version is being measured.
+- **The safe default is a compromise.** `hybrid` always leaves inference a small share. A
+  defect held it to two wins of four in the first experiment. Corrected, it won all four in
+  the second, but under changing load it missed 14.4% of frames.
 - **Changing only the amount brought little.** Feedback, PID and forecast control did not
   beat the throttle in the planned comparison.
 - **Windows can do part of this alone.** Its idle GPU priority also beat the throttle in two
-  scenarios, but not near the frame deadline, and it saved no missed frames.
+  scenarios in the first experiment and three in the second, but not near the frame
+  deadline, and it did not reliably save missed frames.
 
-![Trade-off between inference throughput and frame response](docs/images/tradeoff.png)
+![Trade-off between inference throughput and frame response](docs/images/tradeoff-second.png)
 
-`deadline` and `hybrid` were the candidates named before the run. The rest is exploratory,
-and the missed-frame and idle-priority comparisons were added after seeing the data.
+`deadline` and `hybrid` were the candidates named before the runs. Missed frames were a
+planned outcome only in the second experiment, and the correction to `hybrid` was designed
+on the changing-load scene. The rest is exploratory.
 [Results](docs/benchmarks/results.md) ·
 [Methodology](docs/benchmarks/methodology.md) ·
 [Report](docs/research/report.md)
@@ -97,7 +99,7 @@ See the [Python guide](docs/python.md) and [troubleshooting](docs/troubleshootin
 | The application always fills the GPU | `bucket --duty 0.1`, or pause inference |
 
 `deadline` runs nothing if it finds no gap. `hybrid` always grants a small share, which costs
-smoothness near the deadline. On a full GPU even that is a trickle: a reply can take minutes.
+some smoothness under heavy load. On a full GPU even that is a trickle: a reply can take minutes.
 
 ## Demo
 

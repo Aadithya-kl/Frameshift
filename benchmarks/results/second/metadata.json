@@ -1,0 +1,131 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 610.62, 95.00 W",
+  "windows": 26300,
+  "revision": "a47a20411e0e49d313395b5dc9fa996b63075997",
+  "uncommitted_changes": false,
+  "sha256": {
+    "fs_scene.exe": "ac66452a365f091d11a7c4b8bd6446eef713fe771695e6c27e008f3aae43e387",
+    "frameshift.exe": "f78f6fa9724ac22c0a7ee8a66e676fa54ca1e280494a36a832d6d501301d2938",
+    "model": "5196daa7ecd14fbbca4df7197c876f55287a8a7188a607dd0b45fb49137b08c7"
+  },
+  "model": "tinyllama-q4.tinf",
+  "seconds": 30.0,
+  "warmup": 1.5,
+  "blocks": 5,
+  "seed": 20261226,
+  "targets": {
+    "medium60": 60,
+    "tight60": 60,
+    "dynamic60": 60,
+    "fast120": 120
+  },
+  "scenarios": {
+    "medium60": [
+      "--steps",
+      "600",
+      "--target-fps",
+      "60"
+    ],
+    "tight60": [
+      "--steps",
+      "2300",
+      "--target-fps",
+      "60"
+    ],
+    "dynamic60": [
+      "--steps",
+      "2300",
+      "--target-fps",
+      "60",
+      "--scenario",
+      "dynamic"
+    ],
+    "fast120": [
+      "--steps",
+      "900",
+      "--target-fps",
+      "120"
+    ]
+  },
+  "conditions": {
+    "graphics_only": null,
+    "unrestricted": [
+      "--policy",
+      "unrestricted"
+    ],
+    "unrestricted_idle_priority": [
+      "--policy",
+      "unrestricted",
+      "--gpu-priority",
+      "idle"
+    ],
+    "bucket_0.05": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.05"
+    ],
+    "bucket_0.1": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.1"
+    ],
+    "bucket_0.2": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.2"
+    ],
+    "bucket_0.35": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.35"
+    ],
+    "bucket_0.5": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.5"
+    ],
+    "bucket_0.75": [
+      "--policy",
+      "bucket",
+      "--duty",
+      "0.75"
+    ],
+    "fixed_1ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "1"
+    ],
+    "fixed_2ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "2"
+    ],
+    "fixed_4ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "4"
+    ],
+    "fixed_8ms": [
+      "--policy",
+      "fixed",
+      "--interval-ms",
+      "8"
+    ],
+    "deadline": [
+      "--policy",
+      "deadline"
+    ],
+    "hybrid": [
+      "--policy",
+      "hybrid"
+    ]
+  }
+}

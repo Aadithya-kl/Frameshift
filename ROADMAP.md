@@ -3,6 +3,7 @@
 Ordered by how much each item would teach. No dates are promised.
 
 1. **A smarter minimum share.** `hybrid` grants its share even when gaps are about to come.
+   Under changing load that cost 11 points more missed frames for no extra throughput.
    It should do so only when there is evidence that no gaps exist, then be tested on
    scenarios not used for the design.
 2. **More hardware.** Everything so far comes from one RTX 3050 laptop. Desktop cards,

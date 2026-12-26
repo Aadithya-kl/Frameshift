@@ -11,4 +11,5 @@ First version.
 - `hybrid` no longer learns a guard time, which made it slow down in long runs.
 - Command line, dashboard, interactive demo and Python API.
 - Deterministic simulator, and a randomised benchmark against a sweep of static settings.
-- Results of 720 trials on one RTX 3050 laptop, with tables, trials and analysis code.
+- Results of two experiments with 1020 trials on one RTX 3050 laptop, with tables, trials and
+  analysis code.

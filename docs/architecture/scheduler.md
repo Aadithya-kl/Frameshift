@@ -20,11 +20,11 @@ real system.
 
 ## Choosing one
 
-Measured on one laptop ([results](../benchmarks/results.md)): `deadline` was the only policy
-to beat a tuned static throttle in every scenario with a frame limit, but it runs nothing
-when the foreground leaves no gaps. `hybrid` always gets a small share and is the default for
-that reason; near the deadline and under changing load its minimum share cancels the
-advantage. `reactive`, `pid` and `predictive` did no better than static in the
+Measured on one laptop ([results](../benchmarks/results.md)): `deadline` and
+`hybrid` beat a tuned static throttle in every scenario with a frame limit. `deadline`
+misses the fewest frames, but runs nothing when the foreground leaves no gaps. `hybrid`
+always gets a small share and is the default for that reason; under changing load that
+share cost about 11 points more missed frames than `deadline`. `reactive`, `pid` and `predictive` did no better than static in the
 planned comparison and are kept for reference.
 
 ## Gap scheduling

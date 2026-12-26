@@ -11,7 +11,7 @@
 | P1 | Command line, dashboard, demo | VERIFIED | T1, I0 | every documented command run | controls exercised through window messages, `docs/images` | |
 | P2 | Python API | VERIFIED | P1 | test against the real program | `tests/python/test_api.py` | |
 | B1 | Main experiment | VERIFIED | S1 | six blocks, plan fixed before | `docs/benchmarks/results.md` | 12 trials of one secondary condition failed |
-| B4 | Second experiment, 30 s trials, corrected `hybrid` | IN_PROGRESS | B1 | five blocks, plan fixed before | `docs/benchmarks/methodology.md` | 270 of 300 trials, analysis |
+| B4 | Second experiment, 30 s trials, corrected `hybrid` | VERIFIED | B1 | five blocks, plan fixed before | `docs/benchmarks/results.md` | |
 | B2 | Forecast comparison | VERIFIED | B1 | chronological evaluation | `benchmarks/predictors.py` | |
 | B3 | Unmodified third-party application | VERIFIED | B1 | Edge WebGL page | `benchmarks/results/browser.csv` | commercial games |
 | R1 | Report | VERIFIED | B1, B2 | every number traceable | `docs/research/report.md` | |
