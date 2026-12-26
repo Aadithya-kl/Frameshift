@@ -32,6 +32,9 @@ throttle in two of them.
 > [second experiment](methodology.md#second-experiment) with longer trials is planned. The
 > `hybrid` numbers on this page describe the old version. `deadline` is unaffected.
 
+See the [exploratory service thresholds](objectives.md) for a separate comparison
+that requires both a foreground limit and a minimum generation rate.
+
 ## Planned comparison
 
 Advantage in p99 response at equal throughput. Positive favours the policy.

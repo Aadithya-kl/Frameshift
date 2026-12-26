@@ -15,6 +15,33 @@ def row(block, condition, rate, p99, scenario="tight60"):
     return {"block": block, "scenario": scenario, "condition": condition, "steps_per_second": rate, "response_p99_ms": p99}
 
 
+class TrialInput(unittest.TestCase):
+    header = "block,scenario,condition,steps_per_second,mean_fps,response_p99_ms,missed_pct\n"
+    trial = "0,queued,graphics_only,0,63,10,\n"
+
+    def read(self, body):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "trials.csv"
+            path.write_text(self.header + body, encoding="utf-8")
+            return analyze.load(path)
+
+    def test_distinct_blocks_and_blank_optional_fields(self):
+        rows = self.read(self.trial + "1,queued,graphics_only,0,62,11,\n")
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[0]["missed_pct"])
+
+    def test_duplicate_would_bias_paired_comparison(self):
+        with self.assertRaisesRegex(ValueError, "duplicate trial"):
+            self.read(self.trial + "0.0,queued,graphics_only,0,70,9,\n")
+
+    def test_bad_inputs_rejected_before_analysis(self):
+        for body in ("", self.trial.rstrip(",\n"), self.trial.replace("63", "nan"),
+                     self.trial.replace("63", ""), self.trial.replace("queued", "unknown"),
+                     self.trial.replace(",0,63", ",-1,63"), self.trial.replace("0,queued", "0.5,queued")):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                self.read(body)
+
+
 class Hull(unittest.TestCase):
     def test_dominated_points_do_not_count(self):
         hull = analyze.lower_hull([(0, 10), (10, 14), (20, 12), (30, 20), (0, 11)])

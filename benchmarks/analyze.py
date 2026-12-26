@@ -60,12 +60,36 @@ def interval(values):
 
 
 def load(path):
+    rows, seen = [], set()
     with open(path, newline="", encoding="utf-8") as file:
-        rows = list(csv.DictReader(file))
-    for row in rows:
-        for key, value in row.items():
-            if key not in ("scenario", "condition"):
-                row[key] = float(value) if value not in ("", "None") else None
+        reader = csv.DictReader(file)
+        fields = reader.fieldnames or []
+        required = {"block", "scenario", "condition", "steps_per_second", "mean_fps", "response_p99_ms"}
+        if len(fields) != len(set(fields)) or not required.issubset(fields):
+            raise ValueError("missing or duplicate trial columns")
+        for line, row in enumerate(reader, 2):
+            if None in row or None in row.values() or not row["condition"] or row["scenario"] not in TITLES:
+                raise ValueError(f"malformed trial or unknown scenario on line {line}")
+            for key, value in row.items():
+                if key in ("scenario", "condition"):
+                    continue
+                number = float(value) if value not in ("", "None") else None
+                if number is not None and not math.isfinite(number):
+                    raise ValueError(f"non-finite {key} on line {line}")
+                row[key] = number
+            block, rate = row["block"], row["steps_per_second"]
+            if block is None or not block.is_integer() or block < 0 or rate is None or rate < 0:
+                raise ValueError(f"invalid block or throughput on line {line}")
+            if (row["mean_fps"] or 0) <= 0 or (row["response_p99_ms"] or 0) <= 0:
+                raise ValueError(f"invalid frame metric on line {line}")
+            # A duplicate would count twice in the means but overwrite its pair in by_block.
+            trial = block, row["scenario"], row["condition"]
+            if trial in seen:
+                raise ValueError(f"duplicate trial on line {line}")
+            seen.add(trial)
+            rows.append(row)
+    if not rows:
+        raise ValueError("no trials to analyze")
     return rows
 
 
