@@ -7,6 +7,10 @@ A language model on the same GPU as a game delays its frames. The simple cure is
 throttle the model. FrameShift asks a harder question: can a scheduler that only watches
 from outside do better than a throttle that was *tuned well*?
 
+[![Watch the explainer on YouTube: a clay fox and a robot stand behind the word FrameShift](docs/images/video.jpg)](https://www.youtube.com/watch?v=azTWyZxpYD4)
+
+*The idea in under two minutes, on [YouTube](https://www.youtube.com/watch?v=azTWyZxpYD4).*
+
 ![Dashboard showing the GPU span of each frame, the scheduler's decisions and token rate](docs/images/dashboard.png)
 
 ## What we found
