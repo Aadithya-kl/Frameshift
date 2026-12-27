@@ -37,6 +37,10 @@ This writes a ZIP with the programs, the documentation and the licences of every
 linked into them. It contains no model. The programs need the Microsoft Visual C++
 Redistributable.
 
+The compilers store the build path in the programs. Before sharing a package, build it from
+a clone in a folder whose path contains no personal name, with `USERPROFILE` set to that
+folder for the build.
+
 ## Model file
 
 FrameShift reads tinyinfer's `.tinf` format. To convert TinyLlama-1.1B-Chat (Apache-2.0),
